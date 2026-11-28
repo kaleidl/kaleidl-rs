@@ -44,6 +44,12 @@ const LIST_LEVELS: VectorSet = VectorSet {
     expected: "list-levels-tree-labels.json",
     labels: None,
 };
+const DIRECTIVES: VectorSet = VectorSet {
+    profile: "iso_iec_label_style.yaml",
+    document: "directives-rules-tree.json",
+    expected: "directives-rules-tree-labels.json",
+    labels: None,
+};
 const VOCAB: VectorSet = VectorSet {
     profile: "vocab-label-style.yaml",
     document: "vocab-tree.json",
@@ -140,6 +146,11 @@ fn multi_annex_matches_reference() {
 #[test]
 fn list_levels_matches_reference() {
     assert_set(&LIST_LEVELS);
+}
+
+#[test]
+fn directives_rules_matches_reference() {
+    assert_set(&DIRECTIVES);
 }
 
 #[test]
