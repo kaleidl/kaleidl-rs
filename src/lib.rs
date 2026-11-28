@@ -529,6 +529,7 @@ fn join_hierarchical(
 pub struct Engine {
     resolved: Resolver,
     labels_input: HashMap<String, String>,
+    lang: Option<String>,
     plan: Vec<Entry>,
     totals: HashMap<(usize, String, String), usize>,
     pub labels: HashMap<String, Label>,
@@ -538,10 +539,12 @@ impl Engine {
     pub fn new(
         profile: Profile,
         labels: HashMap<String, String>,
+        lang: Option<&str>,
     ) -> Result<Self, ResolutionError> {
         Ok(Engine {
             resolved: Resolver::new(profile)?,
             labels_input: labels,
+            lang: lang.map(|s| s.to_string()),
             plan: Vec::new(),
             totals: HashMap::new(),
             labels: HashMap::new(),
@@ -872,6 +875,23 @@ impl Engine {
         prefixes
     }
 
+    fn pattern_for(&self, template_index: usize) -> String {
+        let template = self.resolved.profile.instance(template_index);
+        let base = template.pattern();
+        let Some(lang) = self.lang.as_deref() else {
+            return base;
+        };
+        template
+            .refs("variants")
+            .iter()
+            .filter_map(|r| self.resolved.profile.index_of(r))
+            .map(|idx| self.resolved.profile.instance(idx))
+            .find(|v| v.prop_str("lang") == Some(lang))
+            .and_then(|v| v.prop_str("pattern"))
+            .map(|p| p.to_string())
+            .unwrap_or(base)
+    }
+
     fn select_template(&self, template_refs: &[String], total: usize) -> Option<usize> {
         let indices: Vec<usize> = template_refs
             .iter()
@@ -922,7 +942,7 @@ impl Engine {
             let carrier_global = self.plan[i]
                 .carrier_entry
                 .and_then(|index| self.plan[index].global.clone());
-            let local_pattern = self.resolved.profile.instance(local_template).pattern();
+            let local_pattern = self.pattern_for(local_template);
             let bindings = Bindings {
                 n: self.plan[i].raw_value.clone(),
                 pn: parent_hier.clone(),
@@ -938,8 +958,7 @@ impl Engine {
                 let global_template = self
                     .select_template(&global_refs, total)
                     .expect("global templates non-empty");
-                let global_pattern =
-                    self.resolved.profile.instance(global_template).pattern();
+                let global_pattern = self.pattern_for(global_template);
                 let bindings = Bindings {
                     self_: Some(local.clone()),
                     ..bindings

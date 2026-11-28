@@ -24,6 +24,7 @@ struct VectorSet {
     document: &'static str,
     expected: &'static str,
     labels: Option<&'static str>,
+    lang: Option<&'static str>,
 }
 
 const GOLDEN: VectorSet = VectorSet {
@@ -31,54 +32,63 @@ const GOLDEN: VectorSet = VectorSet {
     document: "golden-tree.json",
     expected: "golden-tree-labels.json",
     labels: None,
+    lang: None,
 };
 const MULTI_ANNEX: VectorSet = VectorSet {
     profile: "iso_iec_label_style.yaml",
     document: "multi-annex-tree.json",
     expected: "multi-annex-tree-labels.json",
     labels: None,
+    lang: None,
 };
 const LIST_LEVELS: VectorSet = VectorSet {
     profile: "iso_iec_label_style.yaml",
     document: "list-levels-tree.json",
     expected: "list-levels-tree-labels.json",
     labels: None,
+    lang: None,
 };
 const DIRECTIVES: VectorSet = VectorSet {
     profile: "iso_iec_label_style.yaml",
     document: "directives-rules-tree.json",
     expected: "directives-rules-tree-labels.json",
     labels: None,
+    lang: None,
 };
 const VOCAB: VectorSet = VectorSet {
     profile: "vocab-label-style.yaml",
     document: "vocab-tree.json",
     expected: "vocab-tree-labels.json",
     labels: None,
+    lang: None,
 };
 const VOCAB_FR: VectorSet = VectorSet {
     profile: "vocab-label-style.yaml",
     document: "vocab-tree.json",
     expected: "vocab-tree-labels-fr.json",
     labels: Some("labels-fr.json"),
+    lang: Some("fr"),
 };
 const MN112A: VectorSet = VectorSet {
     profile: "mn112a-label-style.yaml",
     document: "mn112a-tree.json",
     expected: "mn112a-tree-labels.json",
     labels: None,
+    lang: None,
 };
 const MN112A_FR: VectorSet = VectorSet {
     profile: "mn112a-label-style.yaml",
     document: "mn112a-tree.json",
     expected: "mn112a-tree-labels-fr.json",
     labels: Some("labels-fr.json"),
+    lang: Some("fr"),
 };
 const SEQUENCES: VectorSet = VectorSet {
     profile: "mn112-sequences.yaml",
     document: "sequences-tree.json",
     expected: "sequences-tree-labels.json",
     labels: None,
+    lang: None,
 };
 
 fn vectors_dir() -> String {
@@ -118,7 +128,7 @@ fn assert_set(set: &VectorSet) {
 
     let tree = parse_element(&doc["root"]);
     let labels = set.labels.map(load_labels).unwrap_or_default();
-    let mut engine = Engine::new(profile, labels).expect("engine build");
+    let mut engine = Engine::new(profile, labels, set.lang).expect("engine build");
     engine.label(&tree).expect("label run");
 
     let got: HashMap<&String, (&str, &str)> = engine
@@ -197,7 +207,7 @@ fn iso_reference_rule() {
     .expect("document parse");
     let tree = parse_element(&doc["root"]);
     let mut engine =
-        Engine::new(profile, HashMap::new()).expect("engine build");
+        Engine::new(profile, HashMap::new(), None).expect("engine build");
     engine.label(&tree).expect("label run");
     let labels: HashMap<String, Label> = engine.labels.clone();
     assert_eq!(labels["scope"].reference, "Clause 1");
