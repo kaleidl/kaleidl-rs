@@ -160,6 +160,78 @@ struct Bindings<'l> {
     labels: &'l HashMap<String, String>,
 }
 
+const FLUENT_MAX_DEPTH: usize = 5;
+
+// Label catalog values are Fluent message patterns (metanorma/
+// fluent-min semantics): `{ $var }` placeables bind from the labeller
+// bindings, `{ message }` references resolve within the catalog
+// (default vocabulary + host labels), depth is bounded, and a missing
+// variable renders as its own literal `{ name }`.
+fn resolve_message(value: &str, b: &Bindings, depth: usize) -> Result<String, ResolutionError> {
+    if depth > FLUENT_MAX_DEPTH {
+        return Err(ResolutionError("catalog message nesting too deep".into()));
+    }
+    let vars = [
+        ("n", b.n.clone().unwrap_or_default()),
+        ("pn", b.pn.clone().unwrap_or_default()),
+        ("parent", b.parent.clone().unwrap_or_default()),
+        ("self", b.self_.clone().unwrap_or_default()),
+    ];
+    let mut out = String::new();
+    let bytes = value.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let ch = value[i..].chars().next().expect("valid utf-8");
+        if ch == '\\' && i + 2 < bytes.len() + 1 && matches!(bytes[i + 1], b'{' | b'}' | b'\\') {
+            out.push(bytes[i + 1] as char);
+            i += 2;
+            continue;
+        }
+        if ch == '{' {
+            match value[i..].find('}') {
+                Some(rel) => {
+                    let close = i + rel;
+                    let inner = value[i + 1..close].trim();
+                    if let Some(name) = inner.strip_prefix('$') {
+                        let name = name.trim();
+                        match vars.iter().find(|(k, _)| *k == name) {
+                            Some((_, v)) => out.push_str(v),
+                            None => out.push_str(&format!("{{{}}}", name)),
+                        }
+                    } else {
+                        let ref_value = b
+                            .labels
+                            .get(inner)
+                            .cloned()
+                            .or_else(|| label_vocabulary(inner).map(str::to_string));
+                        match ref_value {
+                            Some(v) => {
+                                out.push_str(&resolve_message(&v, b, depth + 1)?);
+                            }
+                            None => {
+                                return Err(ResolutionError(format!(
+                                    "catalog message references unknown message {:?}",
+                                    inner
+                                )));
+                            }
+                        }
+                    }
+                    i = close + 1;
+                    continue;
+                }
+                None => {
+                    out.push(ch);
+                    i += ch.len_utf8();
+                    continue;
+                }
+            }
+        }
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    Ok(out)
+}
+
 fn render(pattern: &str, b: &Bindings) -> Result<String, ResolutionError> {
     const TOKENS: [(&str, &str); 4] =
         [("%pn", "pn"), ("%parent", "parent"), ("%self", "self"), ("%n", "n")];
@@ -203,7 +275,7 @@ fn render(pattern: &str, b: &Bindings) -> Result<String, ResolutionError> {
                         .map(String::as_str)
                         .or_else(|| label_vocabulary(inner));
                     match label {
-                        Some(v) => out.push_str(v),
+                        Some(v) => out.push_str(&resolve_message(v, b, 0)?),
                         None => {
                             return Err(ResolutionError(format!(
                                 "template {:?} uses {{{}}} but the key is in \
