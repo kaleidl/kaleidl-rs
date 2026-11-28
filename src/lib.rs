@@ -225,41 +225,201 @@ fn render(pattern: &str, b: &Bindings) -> Result<String, ResolutionError> {
 }
 
 fn alpha_upper(n: usize) -> String {
-    let mut out = String::new();
-    let mut n = n;
-    while n > 0 {
-        let (quotient, rem) = ((n - 1) / 26, (n - 1) % 26);
-        out.insert(0, (b'A' + rem as u8) as char);
-        n = quotient;
-    }
-    out
+    digits(n, 26)
+        .iter()
+        .map(|d| (64 + *d as u8) as char)
+        .collect()
 }
 
-fn roman_upper(n: usize) -> String {
-    const TABLE: [(usize, &str); 5] = [(10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")];
+const ARABIC_INDIC: [&str; 10] = ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"];
+
+fn roman_full(n: usize) -> String {
+    const PAIRS: [(usize, &str); 13] = [
+        (1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"),
+        (90, "XC"), (50, "L"), (40, "XL"), (10, "X"), (9, "IX"),
+        (5, "V"), (4, "IV"), (1, "I"),
+    ];
     let mut out = String::new();
     let mut n = n;
-    for (value, glyph) in TABLE {
+    for (value, letters) in PAIRS {
         while n >= value {
-            out.push_str(glyph);
+            out.push_str(letters);
             n -= value;
         }
     }
     out
 }
 
-fn render_sequence(sequence_ref: &str, n: usize) -> String {
-    if sequence_ref.starts_with("AlphaUpper") {
-        alpha_upper(n)
-    } else if sequence_ref.starts_with("AlphaLower") {
-        alpha_upper(n).to_lowercase()
-    } else if sequence_ref.starts_with("RomanUpper") {
-        roman_upper(n)
-    } else if sequence_ref.starts_with("RomanLower") {
-        roman_upper(n).to_lowercase()
-    } else {
-        n.to_string()
+const CYRILLIC_UPPER: [&str; 32] = [
+    "А", "Б", "В", "Г", "Д", "Е", "Ж", "З", "И", "Й", "К", "Л", "М", "Н",
+    "О", "П", "Р", "С", "Т", "У", "Ф", "Х", "Ц", "Ч", "Ш", "Щ", "Ъ", "Ы",
+    "Ь", "Э", "Ю", "Я",
+];
+const CYRILLIC_LOWER: [&str; 32] = [
+    "а", "б", "в", "г", "д", "е", "ж", "з", "и", "й", "к", "л", "м", "н",
+    "о", "п", "р", "с", "т", "у", "ф", "х", "ц", "ч", "ш", "щ", "ъ", "ы",
+    "ь", "э", "ю", "я",
+];
+const GREEK_UPPER: [&str; 24] = [
+    "Α", "Β", "Γ", "Δ", "Ε", "Ζ", "Η", "Θ", "Ι", "Κ", "Λ", "Μ", "Ν", "Ξ",
+    "Ο", "Π", "Ρ", "Σ", "Τ", "Υ", "Φ", "Χ", "Ψ", "Ω",
+];
+const GREEK_LOWER: [&str; 24] = [
+    "α", "β", "γ", "δ", "ε", "ζ", "η", "θ", "ι", "κ", "λ", "μ", "ν", "ξ",
+    "ο", "π", "ρ", "σ", "τ", "υ", "φ", "χ", "ψ", "ω",
+];
+const HEBREW: [&str; 22] = [
+    "א", "ב", "ג", "ד", "ה", "ו", "ז", "ח", "ט", "י", "כ", "ל", "מ", "נ",
+    "ס", "ע", "פ", "צ", "ק", "ר", "ש", "ת",
+];
+
+const CJK_UNITS: [(&str, [&str; 10]); 3] = [
+    ("chinese", ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"]),
+    ("japanese", ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"]),
+    ("korean", ["영", "일", "이", "삼", "사", "오", "육", "칠", "팔", "구"]),
+];
+
+fn cjk_units(fmt: &str) -> Option<&'static [&'static str; 10]> {
+    CJK_UNITS
+        .iter()
+        .find(|(name, _)| *name == fmt)
+        .map(|(_, units)| units)
+}
+
+// Bijective (spreadsheet-style) decomposition of a 1-based number
+// into digits of the given radix.
+fn digits(number: usize, radix: usize) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut n = number;
+    while n > 0 {
+        n -= 1;
+        out.insert(0, (n % radix) + 1);
+        n /= radix;
     }
+    out
+}
+
+fn compound(units: &[&str; 10], count: usize, marker: &str, drop_single_unit: bool) -> String {
+    let prefix = if count == 1 && drop_single_unit {
+        ""
+    } else {
+        units[count]
+    };
+    format!("{}{}", prefix, marker)
+}
+
+fn east_asian(fmt: &str, number: usize) -> String {
+    let units = cjk_units(fmt).expect("known cjk format");
+    let small_ten = if fmt == "korean" { "십" } else { "十" };
+    let small_hundred = if fmt == "korean" { "백" } else { "百" };
+    let small_thousand = if fmt == "korean" { "천" } else { "千" };
+    let thousands = number / 1000;
+    let rest_thousands = number % 1000;
+    let hundreds = rest_thousands / 100;
+    let rest_hundreds = rest_thousands % 100;
+    let tens = rest_hundreds / 10;
+    let ones = rest_hundreds % 10;
+    let mut out = String::new();
+    if thousands > 0 {
+        out.push_str(&compound(units, thousands, small_thousand, false));
+    }
+    if hundreds > 0 {
+        out.push_str(&compound(units, hundreds, small_hundred, false));
+    }
+    if tens > 0 {
+        out.push_str(&compound(units, tens, small_ten, true));
+    }
+    if ones > 0 {
+        out.push_str(units[ones]);
+    }
+    out
+}
+
+/// Labeling formats: renders a 1-based numeric value in a particular
+/// alphanumeric system (MN 112 "labeling format").
+fn format_number(fmt: &str, number: usize) -> Result<String, ResolutionError> {
+    if number < 1 {
+        return Err(ResolutionError(format!(
+            "sequence value must be positive, got {number}"
+        )));
+    }
+    match fmt {
+        "decimal" => Ok(number.to_string()),
+        "roman_upper" => Ok(roman_full(number)),
+        "roman_lower" => Ok(roman_full(number).to_lowercase()),
+        "alpha_upper" => Ok(alpha_upper(number)),
+        "alpha_lower" => Ok(alpha_upper(number).to_lowercase()),
+        "arabic_indic" => Ok(number
+            .to_string()
+            .chars()
+            .map(|c| {
+                let digit = c.to_digit(10).unwrap_or(0) as usize;
+                ARABIC_INDIC[digit]
+            })
+            .collect()),
+        "chinese" | "japanese" | "korean" => Ok(east_asian(fmt, number)),
+        other => Err(ResolutionError(format!(
+            "unknown labeling format: {other:?}"
+        ))),
+    }
+}
+
+fn numeric_spec(fmt: &str) -> (&'static str, serde_json::Value) {
+    (
+        "NumericSequence",
+        serde_json::json!({"initial_value": 1, "increment": 1, "format": fmt}),
+    )
+}
+
+fn char_sequence_spec(characters: Vec<String>) -> (&'static str, serde_json::Value) {
+    (
+        "CharacterSequence",
+        serde_json::json!({"characters": characters, "expansion_rule": "prepend_prefix"}),
+    )
+}
+
+// The default sequences required of a LADL-compliant runtime (MN 112
+// "NumericSequence"); built fresh on each lookup.
+fn builtin_sequence(name: &str) -> Option<Instance> {
+    let (instance_type, properties) = match name {
+        "DecimalNumericSequence" => numeric_spec("decimal"),
+        "ArabicNumericSequence" => numeric_spec("arabic_indic"),
+        "ArabicIndicNumericSequence" => (
+            "NumericSequence",
+            serde_json::json!({
+                "initial_value": 1, "increment": 1,
+                "format": "arabic_indic", "char_direction": "rtl"
+            }),
+        ),
+        "RomanUpperNumericSequence" => numeric_spec("roman_upper"),
+        "RomanLowerNumericSequence" => numeric_spec("roman_lower"),
+        "AlphaUpperNumericSequence" => numeric_spec("alpha_upper"),
+        "AlphaLowerNumericSequence" => numeric_spec("alpha_lower"),
+        "ChineseNumericSequence" => numeric_spec("chinese"),
+        "JapaneseNumericSequence" => numeric_spec("japanese"),
+        "KoreanNumericSequence" => numeric_spec("korean"),
+        "CyrillicUpperCharacterSequence" => {
+            char_sequence_spec(CYRILLIC_UPPER.iter().map(|s| s.to_string()).collect())
+        }
+        "CyrillicLowerCharacterSequence" => {
+            char_sequence_spec(CYRILLIC_LOWER.iter().map(|s| s.to_string()).collect())
+        }
+        "GreekUpperCharacterSequence" => {
+            char_sequence_spec(GREEK_UPPER.iter().map(|s| s.to_string()).collect())
+        }
+        "GreekLowerCharacterSequence" => {
+            char_sequence_spec(GREEK_LOWER.iter().map(|s| s.to_string()).collect())
+        }
+        "HebrewNumericSequence" => {
+            char_sequence_spec(HEBREW.iter().map(|s| s.to_string()).collect())
+        }
+        _ => return None,
+    };
+    Some(Instance {
+        name: name.to_string(),
+        instance_type: instance_type.to_string(),
+        properties,
+    })
 }
 
 struct Resolver {
@@ -479,7 +639,7 @@ impl Engine {
             &labeller_name,
             parent_hier.as_deref(),
         );
-        let raw_value = self.sequence_raw(&sequence_ref, position);
+        let raw_value = self.sequence_raw(&sequence_ref, position)?;
         let hierarchical = join_hierarchical(&parent_hier, &raw_value);
         let entry = Entry {
             element_id: element.id.clone(),
@@ -563,11 +723,152 @@ impl Engine {
         n
     }
 
-    fn sequence_raw(&self, sequence_ref: &str, position: usize) -> Option<String> {
+    fn sequence_raw(
+        &self,
+        sequence_ref: &str,
+        position: usize,
+    ) -> Result<Option<String>, ResolutionError> {
         if sequence_ref.is_empty() {
-            return None;
+            return Ok(None);
         }
-        Some(render_sequence(sequence_ref, position))
+        let sequence = self.lookup_sequence(sequence_ref)?;
+        Ok(Some(self.sequence_value(&sequence, position)?))
+    }
+
+    fn lookup_sequence(&self, name: &str) -> Result<Instance, ResolutionError> {
+        if let Some(index) = self.resolved.profile.index_of(name) {
+            let instance = self.resolved.profile.instance(index);
+            if instance.instance_type == "NumericSequence"
+                || instance.instance_type == "CharacterSequence"
+            {
+                return Ok(instance.clone());
+            }
+        }
+        builtin_sequence(name).ok_or_else(|| {
+            ResolutionError(format!("undefined sequence: {name:?}"))
+        })
+    }
+
+    fn sequence_value(
+        &self,
+        sequence: &Instance,
+        position: usize,
+    ) -> Result<String, ResolutionError> {
+        if sequence.instance_type == "NumericSequence" {
+            self.numeric_value(sequence, position)
+        } else {
+            self.character_value(sequence, position)
+        }
+    }
+
+    fn numeric_value(
+        &self,
+        sequence: &Instance,
+        position: usize,
+    ) -> Result<String, ResolutionError> {
+        let initial = sequence
+            .properties
+            .get("initial_value")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(1);
+        let increment = sequence
+            .properties
+            .get("increment")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(1);
+        let raw = initial + (position as i64 - 1) * increment;
+        let base_name = sequence.ref_("base_sequence");
+        if !base_name.is_empty() {
+            let base = self.lookup_sequence(&base_name)?;
+            return self.sequence_value(&base, raw.max(1) as usize);
+        }
+        let fmt = sequence.prop_str("format").unwrap_or("decimal").to_string();
+        let cycle_length = sequence
+            .properties
+            .get("cycle_length")
+            .and_then(|v| v.as_u64())
+            .filter(|length| *length > 0);
+        if let Some(length) = cycle_length {
+            let mut out = String::new();
+            for digit in digits(raw.max(1) as usize, length as usize) {
+                out.push_str(&format_number(&fmt, digit)?);
+            }
+            return Ok(out);
+        }
+        format_number(&fmt, raw.max(1) as usize)
+    }
+
+    fn character_value(
+        &self,
+        sequence: &Instance,
+        position: usize,
+    ) -> Result<String, ResolutionError> {
+        let chars: Vec<String> = sequence
+            .properties
+            .get("characters")
+            .and_then(|v| v.as_array())
+            .map(|a| {
+                a.iter()
+                    .map(|item| item.as_str().unwrap_or("").to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if chars.is_empty() {
+            return Err(ResolutionError("sequence has no characters".to_string()));
+        }
+        let pos = position - 1;
+        if pos < chars.len() {
+            return Ok(chars[pos].clone());
+        }
+        let size = chars.len();
+        let cycle = pos / size;
+        let rule = sequence.prop_str("expansion_rule");
+        match rule {
+            Some("repeat_label") => Ok(chars[pos % size].clone()),
+            Some("prepend_prefix") => {
+                let prefixes = self.prefixes_for(sequence, &chars);
+                Ok(format!(
+                    "{}{}",
+                    prefixes[(cycle - 1) % prefixes.len()],
+                    chars[pos % size]
+                ))
+            }
+            Some("double_character") => Ok(chars[pos % size].repeat(cycle + 1)),
+            Some("append_suffix") => {
+                let suffixes = self.prefixes_for(sequence, &chars);
+                Ok(format!(
+                    "{}{}",
+                    chars[pos % size],
+                    suffixes[(cycle - 1) % suffixes.len()]
+                ))
+            }
+            Some("none") | None => Err(ResolutionError(format!(
+                "sequence exhausted at position {} (expansion_rule none)",
+                pos + 1
+            ))),
+            Some(other) => Err(ResolutionError(format!(
+                "unknown expansion_rule: {other:?}"
+            ))),
+        }
+    }
+
+    fn prefixes_for(&self, sequence: &Instance, chars: &[String]) -> Vec<String> {
+        let raw = sequence.properties.get("expansion_prefix");
+        let mut prefixes: Vec<String> = match raw {
+            Some(serde_json::Value::Array(items)) => items
+                .iter()
+                .map(|item| item.as_str().unwrap_or("").to_string())
+                .filter(|s| !s.is_empty())
+                .collect(),
+            Some(serde_json::Value::String(s)) if !s.is_empty() => {
+                vec![s.clone()]
+            }
+            _ => Vec::new(),
+        };
+        if prefixes.is_empty() {
+            prefixes = chars.to_vec();
+        }
+        prefixes
     }
 
     fn select_template(&self, template_refs: &[String], total: usize) -> Option<usize> {

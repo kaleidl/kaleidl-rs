@@ -56,6 +56,24 @@ const VOCAB_FR: VectorSet = VectorSet {
     expected: "vocab-tree-labels-fr.json",
     labels: Some("labels-fr.json"),
 };
+const MN112A: VectorSet = VectorSet {
+    profile: "mn112a-label-style.yaml",
+    document: "mn112a-tree.json",
+    expected: "mn112a-tree-labels.json",
+    labels: None,
+};
+const MN112A_FR: VectorSet = VectorSet {
+    profile: "mn112a-label-style.yaml",
+    document: "mn112a-tree.json",
+    expected: "mn112a-tree-labels-fr.json",
+    labels: Some("labels-fr.json"),
+};
+const SEQUENCES: VectorSet = VectorSet {
+    profile: "mn112-sequences.yaml",
+    document: "sequences-tree.json",
+    expected: "sequences-tree-labels.json",
+    labels: None,
+};
 
 fn vectors_dir() -> String {
     format!("{}/vectors", env!("CARGO_MANIFEST_DIR"))
@@ -132,6 +150,21 @@ fn vocab_matches_reference() {
 #[test]
 fn vocab_fr_matches_reference() {
     assert_set(&VOCAB_FR);
+}
+
+#[test]
+fn mn112a_matches_reference() {
+    assert_set(&MN112A);
+}
+
+#[test]
+fn mn112a_fr_matches_reference() {
+    assert_set(&MN112A_FR);
+}
+
+#[test]
+fn sequences_matches_reference() {
+    assert_set(&SEQUENCES);
 }
 
 #[test]

@@ -10,7 +10,7 @@ reproduce the reference label map exactly.
 
 ## Status
 
-Golden parity GREEN across the full testsuite — `cargo test` reproduces
+Golden parity GREEN across the full testsuite
 the reference label maps exactly for every vector set (golden tree,
 multi-annex restart, list levels, vocabulary runs). The engine mirrors
 `Ladl::Runtime::Engine` faithfully: association-chain resolution,
