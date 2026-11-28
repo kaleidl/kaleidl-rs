@@ -10,8 +10,11 @@ reproduce the reference label map exactly.
 
 ## Status
 
-Golden parity GREEN — `cargo test` reproduces the reference label map
-exactly (all 17 elements, assignment + reference forms). The engine
-mirrors the Python port (`metanorma/ladl-py`) line for line: context
-chains, labeller parent chain, per-labeller counters, conditional
-template selection, and the ISO reference rule.
+Golden parity GREEN across the full testsuite — `cargo test` reproduces
+the reference label maps exactly for every vector set (golden tree,
+multi-annex restart, list levels, vocabulary runs). The engine mirrors
+`Ladl::Runtime::Engine` faithfully: association-chain resolution,
+carrier-scoped counters restarted per hierarchical scope, labeller
+parent chain with element-type fallback, conditional template
+selection, and `{key}` vocabulary tokens with the English default
+fallback plus host i18n tables.

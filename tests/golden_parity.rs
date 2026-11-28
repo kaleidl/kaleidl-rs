@@ -1,4 +1,4 @@
-use ladl_rs::{Element, Engine, Profile};
+use ladl_rs::{Element, Engine, Label, Profile};
 use std::collections::HashMap;
 
 fn parse_element(value: &serde_json::Value) -> Element {
@@ -19,8 +19,124 @@ struct ExpectedEntry {
     reference: String,
 }
 
-fn load_vectors() -> (Profile, Element, HashMap<String, ExpectedEntry>) {
-    let vectors = format!("{}/vectors", env!("CARGO_MANIFEST_DIR"));
+struct VectorSet {
+    profile: &'static str,
+    document: &'static str,
+    expected: &'static str,
+    labels: Option<&'static str>,
+}
+
+const GOLDEN: VectorSet = VectorSet {
+    profile: "iso_iec_label_style.yaml",
+    document: "golden-tree.json",
+    expected: "golden-tree-labels.json",
+    labels: None,
+};
+const MULTI_ANNEX: VectorSet = VectorSet {
+    profile: "iso_iec_label_style.yaml",
+    document: "multi-annex-tree.json",
+    expected: "multi-annex-tree-labels.json",
+    labels: None,
+};
+const LIST_LEVELS: VectorSet = VectorSet {
+    profile: "iso_iec_label_style.yaml",
+    document: "list-levels-tree.json",
+    expected: "list-levels-tree-labels.json",
+    labels: None,
+};
+const VOCAB: VectorSet = VectorSet {
+    profile: "vocab-label-style.yaml",
+    document: "vocab-tree.json",
+    expected: "vocab-tree-labels.json",
+    labels: None,
+};
+const VOCAB_FR: VectorSet = VectorSet {
+    profile: "vocab-label-style.yaml",
+    document: "vocab-tree.json",
+    expected: "vocab-tree-labels-fr.json",
+    labels: Some("labels-fr.json"),
+};
+
+fn vectors_dir() -> String {
+    format!("{}/vectors", env!("CARGO_MANIFEST_DIR"))
+}
+
+fn load_labels(name: &str) -> HashMap<String, String> {
+    let text = std::fs::read_to_string(format!(
+        "{}/documents/{}",
+        vectors_dir(),
+        name
+    ))
+    .expect("labels table");
+    serde_json::from_str(&text).expect("labels parse")
+}
+
+fn assert_set(set: &VectorSet) {
+    let vectors = vectors_dir();
+    let profile_text = std::fs::read_to_string(format!(
+        "{}/profiles/{}",
+        vectors, set.profile
+    ))
+    .expect("profile vector");
+    let profile: Profile = serde_yaml::from_str(&profile_text).expect("profile parse");
+    let doc: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(format!("{}/documents/{}", vectors, set.document))
+            .expect("document vector"),
+    )
+    .expect("document parse");
+    let expected_text = std::fs::read_to_string(format!(
+        "{}/expected/{}",
+        vectors, set.expected
+    ))
+    .expect("expected vector");
+    let want: HashMap<String, ExpectedEntry> =
+        serde_json::from_str(&expected_text).expect("expected parse");
+
+    let tree = parse_element(&doc["root"]);
+    let labels = set.labels.map(load_labels).unwrap_or_default();
+    let mut engine = Engine::new(profile, labels).expect("engine build");
+    engine.label(&tree).expect("label run");
+
+    let got: HashMap<&String, (&str, &str)> = engine
+        .labels
+        .iter()
+        .map(|(id, label)| (id, (label.value.as_str(), label.reference.as_str())))
+        .collect();
+    let want: HashMap<&String, (&str, &str)> = want
+        .iter()
+        .map(|(id, entry)| (id, (entry.assignment.as_str(), entry.reference.as_str())))
+        .collect();
+    assert_eq!(got, want, "vector set {} differs", set.expected);
+}
+
+#[test]
+fn golden_tree_matches_reference() {
+    assert_set(&GOLDEN);
+}
+
+#[test]
+fn multi_annex_matches_reference() {
+    assert_set(&MULTI_ANNEX);
+}
+
+#[test]
+fn list_levels_matches_reference() {
+    assert_set(&LIST_LEVELS);
+}
+
+#[test]
+fn vocab_matches_reference() {
+    assert_set(&VOCAB);
+}
+
+#[test]
+fn vocab_fr_matches_reference() {
+    assert_set(&VOCAB_FR);
+}
+
+#[test]
+fn iso_reference_rule() {
+    let vectors = vectors_dir();
     let profile_text = std::fs::read_to_string(format!(
         "{}/profiles/iso_iec_label_style.yaml",
         vectors
@@ -28,41 +144,18 @@ fn load_vectors() -> (Profile, Element, HashMap<String, ExpectedEntry>) {
     .expect("profile vector");
     let profile: Profile = serde_yaml::from_str(&profile_text).expect("profile parse");
     let doc: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(format!("{}/documents/golden-tree.json", vectors))
-            .expect("document vector"),
+        &std::fs::read_to_string(format!(
+            "{}/documents/golden-tree.json",
+            vectors
+        ))
+        .expect("document vector"),
     )
     .expect("document parse");
-    let expected: HashMap<String, ExpectedEntry> = serde_json::from_str(
-        &std::fs::read_to_string(format!("{}/expected/golden-tree-labels.json", vectors))
-            .expect("expected vector"),
-    )
-    .expect("expected parse");
-    (profile, parse_element(&doc["root"]), expected)
-}
-
-#[test]
-fn golden_tree_parity() {
-    let (profile, tree, expected) = load_vectors();
-    let mut engine = Engine::new(&profile);
-    engine.label(&tree);
-    let got: HashMap<&String, (&str, &str)> = engine
-        .labels
-        .iter()
-        .map(|(id, label)| (id, (label.value.as_str(), label.reference.as_str())))
-        .collect();
-    let want: HashMap<&String, (&str, &str)> = expected
-        .iter()
-        .map(|(id, entry)| (id, (entry.assignment.as_str(), entry.reference.as_str())))
-        .collect();
-    assert_eq!(got, want, "label map differs from the golden vectors");
-}
-
-#[test]
-fn iso_reference_rule() {
-    let (profile, tree, _) = load_vectors();
-    let mut engine = Engine::new(&profile);
-    engine.label(&tree);
-    let labels = &engine.labels;
+    let tree = parse_element(&doc["root"]);
+    let mut engine =
+        Engine::new(profile, HashMap::new()).expect("engine build");
+    engine.label(&tree).expect("label run");
+    let labels: HashMap<String, Label> = engine.labels.clone();
     assert_eq!(labels["scope"].reference, "Clause 1");
     assert_eq!(labels["general"].reference, "1.1");
     assert_eq!(labels["annex_a_intro"].reference, "Clause A.1");

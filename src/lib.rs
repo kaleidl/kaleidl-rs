@@ -1,15 +1,18 @@
 //! ladl-rs: MN 112 labeling engine (Rust port of the Ruby ladl reference).
 //! Conformance contract: metanorma/ladl-testsuite.
 //!
-//! Thin evaluator over the declared context associations: candidate
-//! labellers for an element are ranked by the nearest enclosing frame
-//! whose context lies in the labeller's context chain, %pn is the path
-//! of the labeller's declared parent labeller's frame, and templates
-//! render %n, %pn, %parent, %self. Mirrors the green Python port
-//! (metanorma/ladl-py) line for line.
+//! Faithful port of Ladl::Runtime::Engine: the element's label resolves
+//! through the association chain (declared context first, then ancestors
+//! nearest-first; contexts that bind no labeller for the type are
+//! skipped — they scope but do not label), counters are scoped by the
+//! declaring carrier element and restart per hierarchical scope, %pn
+//! chains through the labeller parent tree with an element-type
+//! fallback, and templates render %n, %pn, %parent, %self with {key}
+//! vocabulary tokens resolved through the host labels dictionary and
+//! the English default vocabulary.
 
 use serde::Deserialize;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Instance {
@@ -59,6 +62,14 @@ impl Instance {
     fn prop_str(&self, key: &str) -> Option<&str> {
         self.properties.get(key).and_then(|v| v.as_str())
     }
+
+    fn pattern(&self) -> String {
+        self.prop_str("pattern").unwrap_or("").to_string()
+    }
+
+    fn condition(&self) -> Option<&serde_json::Value> {
+        self.properties.get("condition")
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -67,14 +78,12 @@ pub struct Profile {
 }
 
 impl Profile {
-    fn instance(&self, name: &str) -> Option<&Instance> {
-        self.instances.iter().find(|i| i.name == name)
+    fn index_of(&self, name: &str) -> Option<usize> {
+        self.instances.iter().position(|i| i.name == name)
     }
 
-    fn labellers(&self) -> impl Iterator<Item = &Instance> {
-        self.instances
-            .iter()
-            .filter(|i| i.instance_type == "Labeller")
+    fn instance(&self, index: usize) -> &Instance {
+        &self.instances[index]
     }
 }
 
@@ -92,12 +101,127 @@ pub struct Label {
     pub reference: String,
 }
 
-struct Frame<'a, 'e> {
-    element: &'e Element,
-    context_ref: String,
-    labeller: Option<&'a Instance>,
-    path: String,
-    global: String,
+#[derive(Debug)]
+pub struct ResolutionError(pub String);
+
+impl std::fmt::Display for ResolutionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl std::error::Error for ResolutionError {}
+
+/// The English label vocabulary backing `{key}` tokens — the isodoc
+/// i18n key set; hosts supply language tables through `Engine::new`.
+const LABEL_VOCABULARY: &[(&str, &str)] = &[
+    ("clause", "Clause"),
+    ("subclause", "Clause"),
+    ("annex", "Annex"),
+    ("appendix", "Appendix"),
+    ("section", "Section"),
+    ("figure", "Figure"),
+    ("table", "Table"),
+    ("formula", "Formula"),
+    ("inequality", "Inequality"),
+    ("note", "NOTE"),
+    ("note_xref", "NOTE"),
+    ("example", "EXAMPLE"),
+    ("example_xref", "EXAMPLE"),
+    ("termexample", "EXAMPLE"),
+    ("list", "List"),
+    ("introduction", "Introduction"),
+    ("norm_annex", "normative"),
+    ("inform_annex", "informative"),
+];
+
+fn label_vocabulary(key: &str) -> Option<&'static str> {
+    LABEL_VOCABULARY
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map(|(_, v)| *v)
+}
+
+fn is_vocab_key(s: &str) -> bool {
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_alphabetic() => {}
+        _ => return false,
+    }
+    chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+struct Bindings<'l> {
+    n: Option<String>,
+    pn: Option<String>,
+    parent: Option<String>,
+    self_: Option<String>,
+    labels: &'l HashMap<String, String>,
+}
+
+fn render(pattern: &str, b: &Bindings) -> Result<String, ResolutionError> {
+    const TOKENS: [(&str, &str); 4] =
+        [("%pn", "pn"), ("%parent", "parent"), ("%self", "self"), ("%n", "n")];
+    let mut out = String::new();
+    let bytes = pattern.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            if let Some((token, key)) =
+                TOKENS.iter().find(|(t, _)| pattern[index..].starts_with(*t))
+            {
+                let value = match *key {
+                    "n" => &b.n,
+                    "pn" => &b.pn,
+                    "parent" => &b.parent,
+                    _ => &b.self_,
+                };
+                match value {
+                    Some(v) => out.push_str(v),
+                    None => {
+                        if *key != "parent" && *key != "self" {
+                            return Err(ResolutionError(format!(
+                                "template {:?} uses {} but the labeller has no \
+                                 parent labeller bound for this element",
+                                pattern, token
+                            )));
+                        }
+                    }
+                }
+                index += token.len();
+                continue;
+            }
+        }
+        if bytes[index] == b'{' {
+            if let Some(close) = pattern[index..].find('}') {
+                let inner = &pattern[index + 1..index + close];
+                if is_vocab_key(inner) {
+                    let label = b
+                        .labels
+                        .get(inner)
+                        .map(String::as_str)
+                        .or_else(|| label_vocabulary(inner));
+                    match label {
+                        Some(v) => out.push_str(v),
+                        None => {
+                            return Err(ResolutionError(format!(
+                                "template {:?} uses {{{}}} but the key is in \
+                                 neither the labels dictionary nor the default \
+                                 vocabulary",
+                                pattern, inner
+                            )));
+                        }
+                    }
+                    index += close + 1;
+                    continue;
+                }
+            }
+        }
+        let ch = pattern[index..].chars().next().expect("valid utf-8");
+        out.push(ch);
+        index += ch.len_utf8();
+    }
+    Ok(out)
 }
 
 fn alpha_upper(n: usize) -> String {
@@ -138,226 +262,401 @@ fn render_sequence(sequence_ref: &str, n: usize) -> String {
     }
 }
 
-fn context_chain(context_ref: &str, profile: &Profile) -> Vec<String> {
-    let mut chain = vec![context_ref.to_string()];
-    let mut seen = HashSet::new();
-    let mut current = context_ref.to_string();
-    while !current.is_empty() && !seen.contains(&current) {
-        seen.insert(current.clone());
-        let Some(instance) = profile.instance(&current) else {
-            break;
-        };
-        current = instance.ref_("parent");
-        chain.push(current.clone());
-    }
-    chain.retain(|c| !c.is_empty());
-    chain
+struct Resolver {
+    profile: Profile,
+    labellers_by_context: HashMap<String, HashMap<String, usize>>,
 }
 
-fn rank(labeller: &Instance, ancestors: &[Frame], profile: &Profile) -> (i64, i64) {
-    let len = ancestors.len() as i64;
-    let chain = context_chain(&labeller.ref_("context"), profile);
-    for (index, frame) in ancestors.iter().rev().enumerate() {
-        if chain.contains(&frame.context_ref) {
-            return (
-                -len + index as i64,
-                if index == 0 { 0 } else { 1 },
-            );
-        }
-    }
-    (-len - 1, 2)
-}
-
-fn sibling_total(ancestors: &[Frame], labeller: &Instance) -> usize {
-    let Some(parent) = ancestors.last() else {
-        return 1;
-    };
-    let element_type = labeller.prop_str("type").unwrap_or("");
-    let count = parent
-        .element
-        .children
-        .iter()
-        .filter(|c| c.etype == element_type)
-        .count();
-    if count == 0 { 1 } else { count }
-}
-
-fn select_template<'a>(
-    template_refs: &[String],
-    profile: &'a Profile,
-    total: usize,
-) -> Option<&'a Instance> {
-    for template_ref in template_refs {
-        let Some(instance) = profile.instance(template_ref) else {
-            continue;
-        };
-        if let Some(condition) = instance.properties.get("condition") {
-            let kind = condition.get("type").and_then(|v| v.as_str()).unwrap_or("");
-            let threshold = condition
-                .get("threshold")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(0) as usize;
-            if kind == "element_count_gt" && !(total > threshold) {
+impl Resolver {
+    fn new(profile: Profile) -> Result<Self, ResolutionError> {
+        let mut labellers_by_context: HashMap<String, HashMap<String, usize>> =
+            HashMap::new();
+        for (index, inst) in profile.instances.iter().enumerate() {
+            if inst.instance_type != "Labeller" {
                 continue;
             }
-            if kind == "element_count_lt" && !(total < threshold) {
-                continue;
+            let context = inst.ref_("context");
+            if context.is_empty() {
+                return Err(ResolutionError(format!(
+                    "labeller {:?} declares no context",
+                    inst.name
+                )));
             }
+            let element_type = inst.prop_str("type").unwrap_or("").to_string();
+            labellers_by_context
+                .entry(context)
+                .or_default()
+                .insert(element_type, index);
         }
-        return Some(instance);
+        Ok(Resolver {
+            profile,
+            labellers_by_context,
+        })
     }
-    None
+
+    fn labeller_index_for_context(&self, context: &str, etype: &str) -> Option<usize> {
+        self.labellers_by_context.get(context)?.get(etype).copied()
+    }
+
+    fn labeller(&self, index: usize) -> &Instance {
+        &self.profile.instances[index]
+    }
+
+    fn ancestor_chain(&self, labeller_name: &str) -> Vec<String> {
+        let mut chain = vec![labeller_name.to_string()];
+        let mut seen = std::collections::HashSet::from([labeller_name.to_string()]);
+        let mut current = labeller_name.to_string();
+        loop {
+            let Some(index) = self.profile.index_of(&current) else {
+                break;
+            };
+            let parent = self.profile.instances[index].ref_("parent");
+            if parent.is_empty() || !seen.insert(parent.clone()) {
+                break;
+            }
+            chain.push(parent.clone());
+            current = parent;
+        }
+        chain
+    }
 }
 
-/// Renders %pn/%parent/%self/%n bindings; {key} vocabulary tokens pass
-/// through (the reference engine binds no labels table).
-fn render(pattern: Option<&str>, bindings: &HashMap<&str, String>, fallback: &str) -> String {
-    let Some(pattern) = pattern else {
-        return fallback.to_string();
-    };
-    const TOKENS: [(&str, &str); 4] =
-        [("%pn", "pn"), ("%parent", "parent"), ("%self", "self"), ("%n", "n")];
-    let mut out = String::new();
-    let mut index = 0;
-    while index < pattern.len() {
-        if pattern.as_bytes()[index] == b'%' {
-            if let Some((token, key)) =
-                TOKENS.iter().find(|(t, _)| pattern[index..].starts_with(*t))
-            {
-                out.push_str(bindings.get(*key).map(String::as_str).unwrap_or(""));
-                index += token.len();
-                continue;
-            }
-        }
-        let ch = pattern[index..].chars().next().expect("valid utf-8");
-        out.push(ch);
-        index += ch.len_utf8();
-    }
-    out
+struct Entry {
+    element_id: String,
+    etype: String,
+    labeller_index: usize,
+    labeller_name: String,
+    carrier_object_id: usize,
+    carrier_entry: Option<usize>,
+    raw_value: Option<String>,
+    parent_hier: Option<String>,
+    hierarchical: Option<String>,
+    local: Option<String>,
+    global: Option<String>,
 }
 
-pub struct Engine<'a> {
-    profile: &'a Profile,
-    counters: HashMap<(String, String), usize>,
+struct Frame<'e> {
+    element: &'e Element,
+    declared: Option<&'e str>,
+    entry: Option<usize>,
+}
+
+fn condition_holds(condition: &serde_json::Value, total: usize) -> bool {
+    let kind = condition.get("type").and_then(|v| v.as_str()).unwrap_or("");
+    let threshold = condition
+        .get("threshold")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0) as usize;
+    match kind {
+        "element_count_gt" => total > threshold,
+        "element_count_lt" => total < threshold,
+        _ => false,
+    }
+}
+
+fn join_hierarchical(
+    parent_hier: &Option<String>,
+    raw: &Option<String>,
+) -> Option<String> {
+    match (parent_hier, raw) {
+        (Some(hier), None) => Some(hier.clone()),
+        (None, raw) => raw.clone(),
+        (Some(hier), Some(raw)) => Some(format!("{}.{}", hier, raw)),
+    }
+}
+
+pub struct Engine {
+    resolved: Resolver,
+    labels_input: HashMap<String, String>,
+    plan: Vec<Entry>,
+    totals: HashMap<(usize, String, String), usize>,
     pub labels: HashMap<String, Label>,
 }
 
-impl<'a> Engine<'a> {
-    pub fn new(profile: &'a Profile) -> Self {
-        Engine {
-            profile,
-            counters: HashMap::new(),
+impl Engine {
+    pub fn new(
+        profile: Profile,
+        labels: HashMap<String, String>,
+    ) -> Result<Self, ResolutionError> {
+        Ok(Engine {
+            resolved: Resolver::new(profile)?,
+            labels_input: labels,
+            plan: Vec::new(),
+            totals: HashMap::new(),
             labels: HashMap::new(),
-        }
+        })
     }
 
-    pub fn label(&mut self, tree: &Element) -> &mut Self {
+    pub fn label(&mut self, tree: &Element) -> Result<&mut Self, ResolutionError> {
+        self.plan = Vec::new();
+        self.totals = HashMap::new();
+        self.labels = HashMap::new();
         let mut ancestors: Vec<Frame> = Vec::new();
-        self.walk(tree, &mut ancestors);
-        self
+        self.walk(tree, &mut ancestors)?;
+        self.render()?;
+        Ok(self)
     }
 
-    fn walk<'e>(&mut self, element: &'e Element, ancestors: &mut Vec<Frame<'a, 'e>>) {
-        let inherited = ancestors
-            .last()
-            .map(|f| f.context_ref.clone())
-            .unwrap_or_default();
-        let context_ref = element
-            .context
-            .clone()
-            .filter(|c| !c.is_empty())
-            .unwrap_or(inherited);
-        let candidates: Vec<&'a Instance> = self
-            .profile
-            .labellers()
-            .filter(|l| l.prop_str("type") == Some(element.etype.as_str()))
-            .collect();
-        let labeller = if candidates.is_empty() {
-            None
-        } else {
-            let profile = self.profile;
-            Some(
-                *candidates
-                    .iter()
-                    .min_by_key(|c| rank(c, ancestors, profile))
-                    .expect("candidates non-empty"),
-            )
-        };
+    fn walk<'e>(
+        &mut self,
+        element: &'e Element,
+        ancestors: &mut Vec<Frame<'e>>,
+    ) -> Result<(), ResolutionError> {
+        let own = self.resolve_own_label(element, ancestors);
         let mut frame = Frame {
             element,
-            context_ref,
-            labeller,
-            path: String::new(),
-            global: String::new(),
+            declared: element.context.as_deref(),
+            entry: None,
         };
-        if let Some(l) = labeller {
-            let total = sibling_total(ancestors, l);
-            let (raw, reference) = self.instantiate(&mut frame, l, ancestors, total);
-            self.labels
-                .insert(element.id.clone(), Label { value: raw, reference });
+        if let Some((labeller_index, _context_name, carrier_element)) = own {
+            frame.entry = Some(self.plan_element(
+                element,
+                labeller_index,
+                carrier_element,
+                ancestors,
+            )?);
         }
         ancestors.push(frame);
         for child in &element.children {
-            self.walk(child, ancestors);
+            self.walk(child, ancestors)?;
         }
         ancestors.pop();
+        Ok(())
     }
 
-    fn instantiate(
-        &mut self,
-        frame: &mut Frame<'a, '_>,
-        labeller: &Instance,
-        ancestors: &[Frame<'a, '_>],
-        total: usize,
-    ) -> (String, String) {
-        // Counters key on the labeller name document-wide: the reference
-        // port keys identically (its context-frame anchor never engages).
-        let counter_key = ("root".to_string(), labeller.name.clone());
-        let n = self.counters.entry(counter_key).or_insert(0);
-        *n += 1;
-        let value = render_sequence(&labeller.ref_("sequence"), *n);
+    fn resolve_own_label<'e>(
+        &self,
+        element: &'e Element,
+        ancestors: &[Frame<'e>],
+    ) -> Option<(usize, String, &'e Element)> {
+        if let Some(context) = element.context.as_deref() {
+            if let Some(index) =
+                self.resolved.labeller_index_for_context(context, &element.etype)
+            {
+                return Some((index, context.to_string(), element));
+            }
+        }
+        for frame in ancestors.iter().rev() {
+            let Some(declared) = frame.declared else {
+                continue;
+            };
+            if let Some(index) =
+                self.resolved.labeller_index_for_context(declared, &element.etype)
+            {
+                return Some((index, declared.to_string(), frame.element));
+            }
+        }
+        None
+    }
 
-        let parent_ref = labeller.ref_("parent");
-        let mut parent_frame: Option<&Frame> = None;
-        if !parent_ref.is_empty() {
-            parent_frame = ancestors
+    fn plan_element(
+        &mut self,
+        element: &Element,
+        labeller_index: usize,
+        carrier_element: &Element,
+        ancestors: &[Frame],
+    ) -> Result<usize, ResolutionError> {
+        let carrier_object_id = carrier_element as *const Element as usize;
+        // A self-associated element (it declares its own context) is its
+        // own scope instance: `%parent` resolves to its own label.
+        let scope_entry: Option<usize> = if element.context.is_some() {
+            None
+        } else {
+            ancestors
                 .iter()
                 .rev()
-                .find(|f| f.labeller.is_some_and(|l| l.name == parent_ref));
-        }
-        if parent_frame.is_none() {
-            parent_frame = ancestors.iter().rev().find(|f| f.labeller.is_some());
-        }
-        let parent_path = parent_frame
-            .map(|f| f.path.as_str())
-            .unwrap_or("")
-            .to_string();
-        let parent_global = parent_frame
-            .map(|f| f.global.as_str())
-            .unwrap_or("")
-            .to_string();
-
-        let path = if parent_path.is_empty() {
-            value.clone()
-        } else {
-            format!("{}.{}", parent_path, value)
+                .find(|f| f.declared.is_some())
+                .and_then(|f| f.entry)
         };
-        frame.path = path.clone();
+        let parent = self.find_parent_entry(labeller_index, ancestors)?;
+        let parent_hier = parent
+            .map(|index| self.plan[index].hierarchical.clone())
+            .flatten();
+        let labeller_name = self.resolved.labeller(labeller_index).name.clone();
+        let sequence_ref = self.resolved.labeller(labeller_index).ref_("sequence");
+        let position = self.increment_counter(
+            carrier_object_id,
+            &labeller_name,
+            parent_hier.as_deref(),
+        );
+        let raw_value = self.sequence_raw(&sequence_ref, position);
+        let hierarchical = join_hierarchical(&parent_hier, &raw_value);
+        let entry = Entry {
+            element_id: element.id.clone(),
+            etype: element.etype.clone(),
+            labeller_index,
+            labeller_name,
+            carrier_object_id,
+            carrier_entry: scope_entry,
+            raw_value,
+            parent_hier,
+            hierarchical,
+            local: None,
+            global: None,
+        };
+        self.plan.push(entry);
+        let entry_index = self.plan.len() - 1;
+        if element.context.is_some() {
+            self.plan[entry_index].carrier_entry = Some(entry_index);
+        }
+        Ok(entry_index)
+    }
 
-        let local_pattern = select_template(&labeller.refs("template"), self.profile, total)
-            .and_then(|i| i.prop_str("pattern").map(|s| s.to_string()));
-        let global_pattern = select_template(&labeller.refs("global_template"), self.profile, total)
-            .and_then(|i| i.prop_str("pattern").map(|s| s.to_string()));
+    fn find_parent_entry(
+        &self,
+        labeller_index: usize,
+        ancestors: &[Frame],
+    ) -> Result<Option<usize>, ResolutionError> {
+        let labeller = self.resolved.labeller(labeller_index);
+        let parent_name = labeller.ref_("parent");
+        if parent_name.is_empty() {
+            return Ok(None);
+        }
+        let parent_index = self.resolved.profile.index_of(&parent_name).ok_or_else(
+            || {
+                ResolutionError(format!(
+                    "labeller {:?} references undefined parent labeller {:?}",
+                    labeller.name, parent_name
+                ))
+            },
+        )?;
+        let chain = self.resolved.ancestor_chain(&labeller.name);
+        for frame in ancestors.iter().rev() {
+            let Some(entry_index) = frame.entry else {
+                continue;
+            };
+            if chain.contains(&self.plan[entry_index].labeller_name) {
+                return Ok(Some(entry_index));
+            }
+        }
+        let parent_type = self
+            .resolved
+            .profile
+            .instance(parent_index)
+            .prop_str("type")
+            .unwrap_or("")
+            .to_string();
+        for frame in ancestors.iter().rev() {
+            let Some(entry_index) = frame.entry else {
+                continue;
+            };
+            if self.plan[entry_index].etype == parent_type {
+                return Ok(Some(entry_index));
+            }
+        }
+        Ok(None)
+    }
 
-        let bindings: HashMap<&str, String> = HashMap::from([
-            ("n", value.clone()),
-            ("pn", parent_path),
-            ("parent", parent_global),
-            ("self", path),
-        ]);
-        let raw = render(local_pattern.as_deref(), &bindings, &value);
-        let reference = render(global_pattern.as_deref(), &bindings, &raw);
-        frame.global = reference.clone();
-        (raw, reference)
+    fn increment_counter(
+        &mut self,
+        carrier_object_id: usize,
+        labeller_name: &str,
+        parent_hier: Option<&str>,
+    ) -> usize {
+        let key = (
+            carrier_object_id,
+            labeller_name.to_string(),
+            parent_hier.unwrap_or("").to_string(),
+        );
+        let n = self.totals.get(&key).copied().unwrap_or(0) + 1;
+        self.totals.insert(key, n);
+        n
+    }
+
+    fn sequence_raw(&self, sequence_ref: &str, position: usize) -> Option<String> {
+        if sequence_ref.is_empty() {
+            return None;
+        }
+        Some(render_sequence(sequence_ref, position))
+    }
+
+    fn select_template(&self, template_refs: &[String], total: usize) -> Option<usize> {
+        let indices: Vec<usize> = template_refs
+            .iter()
+            .filter_map(|name| self.resolved.profile.index_of(name))
+            .collect();
+        for index in &indices {
+            if let Some(condition) = self.resolved.profile.instance(*index).condition() {
+                if condition_holds(condition, total) {
+                    return Some(*index);
+                }
+            }
+        }
+        indices
+            .iter()
+            .find(|index| {
+                self.resolved.profile.instance(**index).condition().is_none()
+            })
+            .or(indices.first())
+            .copied()
+    }
+
+    fn render(&mut self) -> Result<(), ResolutionError> {
+        for i in 0..self.plan.len() {
+            let (labeller_index, labeller_name, carrier_id, parent_hier) = {
+                let entry = &self.plan[i];
+                (
+                    entry.labeller_index,
+                    entry.labeller_name.clone(),
+                    entry.carrier_object_id,
+                    entry.parent_hier.clone(),
+                )
+            };
+            let key = (
+                carrier_id,
+                labeller_name.clone(),
+                parent_hier.clone().unwrap_or_default(),
+            );
+            let total = self.totals.get(&key).copied().unwrap_or(1);
+            let labeller = self.resolved.labeller(labeller_index);
+            let template_refs = labeller.refs("template");
+            let Some(local_template) = self.select_template(&template_refs, total)
+            else {
+                return Err(ResolutionError(format!(
+                    "labeller {:?} has no label template",
+                    labeller_name
+                )));
+            };
+            let carrier_global = self.plan[i]
+                .carrier_entry
+                .and_then(|index| self.plan[index].global.clone());
+            let local_pattern = self.resolved.profile.instance(local_template).pattern();
+            let bindings = Bindings {
+                n: self.plan[i].raw_value.clone(),
+                pn: parent_hier.clone(),
+                parent: carrier_global,
+                self_: None,
+                labels: &self.labels_input,
+            };
+            let local = render(&local_pattern, &bindings)?;
+            let global_refs = labeller.refs("global_template");
+            let global = if global_refs.is_empty() {
+                local.clone()
+            } else {
+                let global_template = self
+                    .select_template(&global_refs, total)
+                    .expect("global templates non-empty");
+                let global_pattern =
+                    self.resolved.profile.instance(global_template).pattern();
+                let bindings = Bindings {
+                    self_: Some(local.clone()),
+                    ..bindings
+                };
+                render(&global_pattern, &bindings)?
+            };
+            let entry = &mut self.plan[i];
+            entry.local = Some(local.clone());
+            entry.global = Some(global.clone());
+            if !entry.element_id.is_empty() {
+                self.labels.insert(
+                    entry.element_id.clone(),
+                    Label {
+                        value: local,
+                        reference: global,
+                    },
+                );
+            }
+        }
+        Ok(())
     }
 }
