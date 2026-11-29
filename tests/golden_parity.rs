@@ -1,4 +1,4 @@
-use ladl::{Element, Engine, Label, Profile};
+use kaleidl::{Element, Engine, Label, Profile};
 use std::collections::HashMap;
 
 fn parse_element(value: &serde_json::Value) -> Element {

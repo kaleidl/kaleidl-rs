@@ -1,7 +1,7 @@
-# ladl-rs
+# kaleidl-rs
 
 MN 112 labeling engine — Rust port of the Ruby
-[ladl](https://github.com/metanorma/ladl) reference.
+[ladl](https://github.com/kaleidl/kaleidl) reference.
 
 Conformance contract: [metanorma/ladl-testsuite](https://github.com/metanorma/ladl-testsuite)
 (vendored under `vectors/`). The golden-tree parity test
