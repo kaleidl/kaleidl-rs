@@ -1,5 +1,5 @@
 [package]
-name = "ladl-rs"
+name = "ladl"
 version = "0.1.0"
 edition = "2021"
 description = "MN 112 labeling engine (Rust port of ladl)"

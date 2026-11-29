@@ -1,4 +1,4 @@
-use ladl_rs::{Element, Engine, Label, Profile};
+use ladl::{Element, Engine, Label, Profile};
 use std::collections::HashMap;
 
 fn parse_element(value: &serde_json::Value) -> Element {

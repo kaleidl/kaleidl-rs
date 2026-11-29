@@ -1,4 +1,4 @@
-//! ladl-rs: MN 112 labeling engine (Rust port of the Ruby ladl reference).
+//! ladl: MN 112 labeling engine (Rust port of the Ruby ladl reference).
 //! Conformance contract: metanorma/ladl-testsuite.
 //!
 //! Faithful port of Ladl::Runtime::Engine: the element's label resolves

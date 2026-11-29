@@ -1,0 +1,26 @@
+name: release
+
+# Publishes the current crate version to crates.io via Trusted
+# Publishing (OIDC): rust-lang/crates-io-auth-action exchanges the
+# Actions OIDC token for a short-lived publish token. The crate
+# registers this repo, workflow filename and (blank) environment as
+# its trusted publisher. Note crates.io requires the first publish of
+# the crate to use a regular API token; TP applies from the second
+# version on. Versions are bumped by maintainers before dispatching.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: auth
+      - run: cargo publish
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
