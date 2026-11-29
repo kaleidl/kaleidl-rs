@@ -2,7 +2,9 @@
 name = "ladl"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
 description = "MN 112 labeling engine (Rust port of ladl)"
+repository = "https://github.com/metanorma/ladl-rs"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
