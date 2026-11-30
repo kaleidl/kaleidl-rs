@@ -3,7 +3,7 @@
 MN 112 labeling engine — Rust port of the Ruby
 [kaleidl](https://github.com/kaleidl/kaleidl) reference.
 
-Conformance contract: [metanorma/ladl-testsuite](https://github.com/metanorma/ladl-testsuite)
+Conformance contract: [kaleidl/kaleidl-testsuite](https://github.com/kaleidl/kaleidl-testsuite)
 (vendored under `vectors/`). The golden-tree parity test
 (`tests/golden_parity.rs`) is the acceptance target: the engine must
 reproduce the reference label map exactly.
