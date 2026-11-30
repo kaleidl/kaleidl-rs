@@ -1,0 +1,313 @@
+//! LML (LutaML) profile loading — the textual MN 112 realization —
+//! through the sealed parsanol `lml` grammar artifact.
+//!
+//! Provenance: parsanol/grammars grammars/lml.parg, artifact
+//! sha256:2be6267c036caef844bb7abb7dd4f3d38613a9126647a1eb8c4b8cca4cfe2d4e,
+//! compiled with parsanol 1.5.26. The registry's corpus freezes the
+//! kaleidl golden fixtures. Re-vendor the artifact from parsanol/grammars
+//! when its seal changes — never hand-edit it here. The seal is a
+//! raw-byte digest, so the artifact travels as a vendored file and
+//! `PargArtifact::from_json` re-verifies it on load.
+//!
+//! The tree mapper mirrors kaleidl-ts/src/lml.ts: value kinds are
+//! string (raw, with quotes — unquote), integer, symbol (bare →
+//! `{ref: Name}`), `ref:(Name)` (→ `{ref: Name}`), arrays, inline
+//! blocks (→ nested objects) and prose (trim the braces).
+
+use std::sync::OnceLock;
+
+use parsanol::PargArtifact;
+use serde_json::{json, Map, Value};
+
+use crate::{Instance, Profile};
+
+/// The sealed parsanol `lml` grammar artifact, byte-exact as baked by
+/// parsanol/grammars.
+pub const LML_ARTIFACT: &str = include_str!("lml-artifact.json");
+
+/// The artifact seal — the checksum the envelope carries; verified on
+/// every load by the parsanol runtime.
+pub const LML_ARTIFACT_CHECKSUM: &str =
+    "sha256:2be6267c036caef844bb7abb7dd4f3d38613a9126647a1eb8c4b8cca4cfe2d4e";
+
+/// LML loading failure: artifact verification, parse rejection, or a
+/// tree that does not carry the instance shape the mapper expects.
+#[derive(Debug)]
+pub struct LmlError(pub String);
+
+impl std::fmt::Display for LmlError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl std::error::Error for LmlError {}
+
+impl From<parsanol::PargError> for LmlError {
+    fn from(err: parsanol::PargError) -> Self {
+        LmlError(err.to_string())
+    }
+}
+
+/// The checksum-verified artifact, loaded once per process.
+fn lml_artifact() -> &'static PargArtifact {
+    static ARTIFACT: OnceLock<PargArtifact> = OnceLock::new();
+    ARTIFACT.get_or_init(|| {
+        PargArtifact::from_json(LML_ARTIFACT)
+            .expect("the vendored lml artifact must verify against its seal")
+    })
+}
+
+/// Strip one level of quoting and the escape backslashes: the raw span
+/// text `"a \"b\""` yields `a "b"`.
+fn unquote(raw: &str) -> String {
+    let inner = raw
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .unwrap_or(raw);
+    let mut out = String::with_capacity(inner.len());
+    let mut escaped = false;
+    for ch in inner.chars() {
+        if escaped {
+            out.push(ch);
+            escaped = false;
+        } else if ch == '\\' {
+            escaped = true;
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn span_value<'a>(node: &'a Value, key: &str) -> Result<&'a str, LmlError> {
+    node.get(key)
+        .and_then(|span| span.get("value"))
+        .and_then(Value::as_str)
+        .ok_or_else(|| LmlError(format!("LML parse tree: missing span {key:?}")))
+}
+
+/// The items of a repetition site (`block`, `array`, the instance
+/// spine). The parslet shape law flattens a single iteration to the
+/// bare node, an empty repetition to null — normalize to a list.
+fn items<'a>(node: Option<&'a Value>) -> Vec<&'a Value> {
+    match node {
+        Some(Value::Array(items)) => items.iter().collect(),
+        Some(Value::Object(_)) => vec![node.expect("object arm")],
+        _ => Vec::new(),
+    }
+}
+
+/// Map a parsanol `lml` value node to the property value the engine
+/// consumes (the YAML property conventions).
+fn map_value(node: &Value) -> Result<Value, LmlError> {
+    if node.get("string").is_some() {
+        return Ok(Value::String(unquote(span_value(node, "string")?)));
+    }
+    if node.get("integer").is_some() {
+        let raw = span_value(node, "integer")?;
+        let parsed: i64 = raw
+            .parse()
+            .map_err(|_| LmlError(format!("LML integer {raw:?} is out of range")))?;
+        return Ok(json!(parsed));
+    }
+    if node.get("symbol").is_some() {
+        // A bare identifier is a reference: `{ref: Name}`.
+        return Ok(json!({ "ref": span_value(node, "symbol")? }));
+    }
+    if let Some(reference) = node.get("ref") {
+        return Ok(json!({
+            "ref": span_value(reference, "symbol")?,
+        }));
+    }
+    if node.get("prose").is_some() {
+        // Free text inside braces: trim the braces and their padding.
+        let raw = span_value(node, "prose")?;
+        let trimmed = raw.trim_start_matches(['{', ' ', '\n', '\r', '\t']);
+        let trimmed = trimmed.trim_end_matches(|ch: char| ch == '}' || ch.is_whitespace());
+        return Ok(Value::String(trimmed.to_string()));
+    }
+    if node.get("array").is_some() {
+        let mut out = Vec::new();
+        for item in items(node.get("array")) {
+            out.push(map_value(item)?);
+        }
+        return Ok(Value::Array(out));
+    }
+    if node.get("block").is_some() {
+        // Inline block: a nested attribute object.
+        let mut out = Map::new();
+        for entry in items(node.get("block")) {
+            let Some(attr) = entry.get("attr") else {
+                continue;
+            };
+            let key = span_value(attr, "key")?;
+            out.insert(key.to_string(), map_value(attr)?);
+        }
+        return Ok(Value::Object(out));
+    }
+    Err(LmlError("unreachable LML value kind".into()))
+}
+
+/// Map a parsanol `lml` parse tree to the Profile the engine consumes.
+pub fn profile_from_lml_tree(tree: &Value) -> Result<Profile, LmlError> {
+    let mut instances: Vec<Instance> = Vec::new();
+    for node in items(Some(tree)) {
+        let Some(inst) = node.get("instance") else {
+            return Err(LmlError("LML parse tree: expected an instance node".into()));
+        };
+        // The quoted-name header form (Type "Name") captures the name
+        // with its quotes; normalize to the bare identifier.
+        let raw_name = inst
+            .get("name")
+            .and_then(|span| span.get("value"))
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let name = if raw_name.starts_with('"') {
+            unquote(raw_name)
+        } else {
+            raw_name.to_string()
+        };
+        let instance_type = span_value(inst, "type")?;
+        if name.is_empty() || instance_type.is_empty() {
+            return Err(LmlError("LML parse tree: instance needs name and type".into()));
+        }
+        let mut properties = Map::new();
+        for entry in items(inst.get("block")) {
+            let Some(attr) = entry.get("attr") else {
+                continue;
+            };
+            let key = span_value(attr, "key")?;
+            properties.insert(key.to_string(), map_value(attr)?);
+        }
+        let instance = Instance {
+            name,
+            instance_type: instance_type.to_string(),
+            properties: Value::Object(properties),
+        };
+        // Later declarations of the same name override, as the map-based
+        // ports do; the first position wins.
+        match instances.iter().position(|i| i.name == instance.name) {
+            Some(index) => instances[index] = instance,
+            None => instances.push(instance),
+        }
+    }
+    Ok(Profile { instances })
+}
+
+/// Parse LML source (the textual MN 112 realization) into a Profile.
+pub fn load_lml(source: &str) -> Result<Profile, LmlError> {
+    let tree = lml_artifact().parse_shape("main", source)?;
+    profile_from_lml_tree(&tree)
+}
+
+/// Parse an LML profile file into a Profile.
+pub fn load_lml_file(path: &str) -> Result<Profile, LmlError> {
+    let source = std::fs::read_to_string(path)
+        .map_err(|err| LmlError(format!("cannot read {path}: {err}")))?;
+    load_lml(&source)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_vendored_artifact_verifies_against_its_seal() {
+        let artifact = PargArtifact::from_json(LML_ARTIFACT).expect("artifact must verify");
+        assert_eq!(artifact.grammar_name(), Some("Lml"));
+        assert_eq!(artifact.shape(), Some("parsanol-tree/v2"));
+        assert_eq!(artifact.checksum(), Some(LML_ARTIFACT_CHECKSUM));
+        assert_eq!(artifact.entry_names(), vec!["main"]);
+    }
+
+    #[test]
+    fn a_minimal_profile_maps_to_the_engine_model() {
+        let source = r#"
+            LabelContext "Doc" {
+              name = "document"
+            }
+            Labeller "ClauseLabeller" {
+              id = "clause_labeller"
+              sequence = ref:(DecimalNumericSequence)
+              context = ref:(Doc)
+              type = "clause"
+              template = ref:(T)
+              definition "one line"
+              count = 3
+            }
+            LabelTemplate "T" {
+              pattern = "%n"
+            }
+        "#;
+        let profile = load_lml(source).expect("the minimal profile must load");
+        assert_eq!(profile.instances.len(), 3);
+        let labeller = profile
+            .instances
+            .iter()
+            .find(|i| i.name == "ClauseLabeller")
+            .expect("labeller present");
+        assert_eq!(labeller.instance_type, "Labeller");
+        assert_eq!(labeller.ref_("sequence"), "DecimalNumericSequence");
+        assert_eq!(labeller.ref_("context"), "Doc");
+        assert_eq!(labeller.prop_str("type"), Some("clause"));
+        assert_eq!(labeller.ref_("definition"), "one line");
+        assert_eq!(
+            labeller.properties.get("count"),
+            Some(&json!(3))
+        );
+    }
+
+    #[test]
+    fn single_element_repetition_sites_normalize() {
+        // A one-attribute block and a one-item explicit list both
+        // flatten to the bare node in the shaped tree.
+        let source = r#"LabelTemplate "T" {
+          pattern = "%n"
+        }
+        Labeller "L" {
+          template = [ref:(T)]
+        }"#;
+        let profile = load_lml(source).expect("the flattening profile must load");
+        let template = profile
+            .instances
+            .iter()
+            .find(|i| i.name == "T")
+            .expect("template present");
+        assert_eq!(template.prop_str("pattern"), Some("%n"));
+        let labeller = profile
+            .instances
+            .iter()
+            .find(|i| i.name == "L")
+            .expect("labeller present");
+        assert_eq!(labeller.refs("template"), vec!["T"]);
+    }
+
+    #[test]
+    fn prose_blocks_trim_the_braces() {
+        let source = r#"LabelStyle "S" {
+          definition {
+            first line
+            * bullet
+          }
+        }"#;
+        let profile = load_lml(source).expect("the prose profile must load");
+        let style = &profile.instances[0];
+        assert_eq!(
+            style.properties.get("definition"),
+            Some(&json!("first line\n            * bullet"))
+        );
+    }
+
+    #[test]
+    fn an_empty_document_yields_an_empty_profile() {
+        let profile = load_lml("").expect("an empty document must load");
+        assert!(profile.instances.is_empty());
+    }
+
+    #[test]
+    fn unquote_strips_escapes() {
+        assert_eq!(unquote(r#""a \"b\"""#), "a \"b\"");
+        assert_eq!(unquote("plain"), "plain");
+    }
+}

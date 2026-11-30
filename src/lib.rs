@@ -11,6 +11,13 @@
 //! vocabulary tokens resolved through the host labels dictionary and
 //! the English default vocabulary.
 
+pub mod lml;
+
+pub use lml::{
+    load_lml, load_lml_file, profile_from_lml_tree, LmlError, LML_ARTIFACT,
+    LML_ARTIFACT_CHECKSUM,
+};
+
 use serde::Deserialize;
 use std::collections::HashMap;
 
