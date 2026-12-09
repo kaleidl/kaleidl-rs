@@ -49,7 +49,7 @@ cargo test -p kaleidl_ruby_gem
 cd bindings/ruby && gem install rake rb_sys && rake compile
 ```
 
-**Python** — `bindings/python/` (package `kaleidl` 0.1.1), a
+**Python** — `bindings/python/` (package `kaleidl-native` 0.1.1), a
 [PyO3](https://crates.io/crates/pyo3) module built with
 [maturin](https://www.maturin.rs) (`module-name = "kaleidl"`).
 

@@ -350,7 +350,7 @@ pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
-#[pymodule(name = "kaleidl")]
+#[pymodule(name = "kaleidl_native")]
 fn kaleidl_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(load_profile, m)?)?;
     m.add_function(wrap_pyfunction!(load_yaml, m)?)?;

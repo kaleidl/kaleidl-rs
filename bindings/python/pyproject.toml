@@ -3,7 +3,7 @@ requires = ["maturin>=1,<2"]
 build-backend = "maturin"
 
 [project]
-name = "kaleidl"
+name = "kaleidl-native"
 version = "0.1.1"
 description = "MN 112 labeling engine (Python bindings over the Rust kaleidl engine)"
 license = { text = "MIT" }
@@ -16,7 +16,7 @@ classifiers = [
 Repository = "https://github.com/kaleidl/kaleidl-rs"
 
 [tool.maturin]
-module-name = "kaleidl"
+module-name = "kaleidl_native"
 # The wheel build enables pyo3's extension-module (no libpython link);
 # local `cargo test` builds without it and links the dev environment's
 # libpython instead.
