@@ -59,3 +59,7 @@ cargo test -p kaleidl_python
 # or, as a wheel
 cd bindings/python && pip install maturin && maturin develop
 ```
+
+Releases: dispatch the `release-ruby.yml` workflow (gem `kaleidl-ruby` → rubygems.org)
+or the `release-python.yml` workflow (wheel `kaleidl-native` → PyPI); both publish
+via Trusted Publishing (OIDC, `id-token: write`) — no API-token secrets.
