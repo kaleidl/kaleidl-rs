@@ -16,6 +16,7 @@ fn parse_element(value: &serde_json::Value) -> Element {
         etype: value["type"].as_str().unwrap_or("").to_string(),
         id: value["id"].as_str().unwrap_or("").to_string(),
         context: value["context"].as_str().map(str::to_string),
+        definition: value["definition"].as_str().map(str::to_string),
         children: value["children"]
             .as_array()
             .map(|a| a.iter().map(parse_element).collect())

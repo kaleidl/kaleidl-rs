@@ -9,7 +9,12 @@
 //! chains through the labeller parent tree with an element-type
 //! fallback, and templates render %n, %pn, %parent, %self with {key}
 //! vocabulary tokens resolved through the host labels dictionary and
-//! the English default vocabulary.
+//! the English default vocabulary. The run's output surface mirrors
+//! the gem too: `Result` (document-order labels, lookup by element
+//! identity, `labels_by_element_id`), the full `Label` (hierarchical
+//! path, sequence value, position, labeller id), the `Profile` named
+//! lookups, and `Element` completeness (`definition`, `add_child`,
+//! depth-first iteration).
 
 pub mod lml;
 
@@ -28,7 +33,7 @@ use std::collections::HashMap;
 /// as equally valid — equivalent realizations derive the same instance
 /// data. Mirrors `Kaleidl.load_profile` /
 /// `Kaleidl::ProfileLoader.load_file`.
-pub fn load_profile(path: &str) -> Result<Profile, Error> {
+pub fn load_profile(path: &str) -> std::result::Result<Profile, Error> {
     let extension = std::path::Path::new(path)
         .extension()
         .and_then(std::ffi::OsStr::to_str)
@@ -41,18 +46,18 @@ pub fn load_profile(path: &str) -> Result<Profile, Error> {
 
 /// Parse a YAML-profile source string into a Profile (the gem's
 /// `ProfileLoader.load_yaml`).
-pub fn load_yaml(source: &str) -> Result<Profile, Error> {
+pub fn load_yaml(source: &str) -> std::result::Result<Profile, Error> {
     serde_yaml::from_str(source)
         .map_err(|err| ParseError(format!("YAML profile parse failed: {err}")).into())
 }
 
-fn load_yaml_file(path: &str) -> Result<Profile, Error> {
+fn load_yaml_file(path: &str) -> std::result::Result<Profile, Error> {
     let source = std::fs::read_to_string(path)
         .map_err(|err| ParseError(format!("cannot read {path}: {err}")))?;
     load_yaml(&source)
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Instance {
     pub name: String,
     #[serde(rename = "type")]
@@ -132,20 +137,268 @@ impl Profile {
     fn instance(&self, index: usize) -> &Instance {
         &self.instances[index]
     }
+
+    /// The first instance of `instance_type` named `name`, or None —
+    /// the typed named lookups all resolve through here.
+    fn find_typed(&self, instance_type: &str, name: &str) -> Option<&Instance> {
+        self.instances
+            .iter()
+            .find(|instance| {
+                instance.instance_type == instance_type && instance.name == name
+            })
+    }
+
+    /// The first sequence instance named `name` — a NumericSequence or
+    /// a CharacterSequence — or None.
+    fn find_sequence(&self, name: &str) -> Option<&Instance> {
+        self.instances.iter().find(|instance| {
+            instance.name == name
+                && (instance.instance_type == "NumericSequence"
+                    || instance.instance_type == "CharacterSequence")
+        })
+    }
+
+    fn typed_names(&self, instance_type: &str) -> Vec<&str> {
+        self.instances
+            .iter()
+            .filter(|instance| instance.instance_type == instance_type)
+            .map(|instance| instance.name.as_str())
+            .collect()
+    }
+
+    /// The Labeller instance `name` (the gem's `Profile#labeller`), or
+    /// None.
+    pub fn labeller(&self, name: &str) -> Option<&Instance> {
+        self.find_typed("Labeller", name)
+    }
+
+    /// The Labeller instance whose `id` property is `id` (the gem's
+    /// `Profile#labeller_by_id`), or None.
+    pub fn labeller_by_id(&self, id: &str) -> Option<&Instance> {
+        self.instances
+            .iter()
+            .find(|instance| {
+                instance.instance_type == "Labeller"
+                    && instance.prop_str("id") == Some(id)
+            })
+    }
+
+    /// The LabelContext instance `name` (the gem's `Profile#context`),
+    /// or None.
+    pub fn context(&self, name: &str) -> Option<&Instance> {
+        self.find_typed("LabelContext", name)
+    }
+
+    /// The LabelTemplate instance `name` (the gem's
+    /// `Profile#template`), or None.
+    pub fn template(&self, name: &str) -> Option<&Instance> {
+        self.find_typed("LabelTemplate", name)
+    }
+
+    /// The sequence instance `name` (the gem's `Profile#sequence`) —
+    /// a NumericSequence or CharacterSequence declared by the profile
+    /// — or None. Builtin registry sequences are not profile
+    /// instances; resolve them through [`builtin_sequence`].
+    pub fn sequence(&self, name: &str) -> Option<&Instance> {
+        self.find_sequence(name)
+    }
+
+    /// The Labeller instance names in declaration order (the gem's
+    /// `Profile#labeller_names`).
+    pub fn labeller_names(&self) -> Vec<&str> {
+        self.typed_names("Labeller")
+    }
+
+    /// The LabelContext instance names in declaration order (the
+    /// gem's `Profile#context_names`).
+    pub fn context_names(&self) -> Vec<&str> {
+        self.typed_names("LabelContext")
+    }
+
+    /// The LabelTemplate instance names in declaration order (the
+    /// gem's `Profile#template_names`).
+    pub fn template_names(&self) -> Vec<&str> {
+        self.typed_names("LabelTemplate")
+    }
+
+    /// The sequence instance names in declaration order (the gem's
+    /// `Profile#sequence_names`), covering NumericSequence and
+    /// CharacterSequence instances.
+    pub fn sequence_names(&self) -> Vec<&str> {
+        self.instances
+            .iter()
+            .filter(|instance| {
+                instance.instance_type == "NumericSequence"
+                    || instance.instance_type == "CharacterSequence"
+            })
+            .map(|instance| instance.name.as_str())
+            .collect()
+    }
 }
 
+/// MN 112 "ContentElement" — a content element of the host's content
+/// tree (the gem's `Kaleidl::ContentElement`). `context` is the
+/// DECLARED `label_context` association that scopes the element's
+/// descendants; the engine never infers it.
 #[derive(Debug, Clone)]
 pub struct Element {
     pub etype: String,
     pub id: String,
     pub context: Option<String>,
+    /// The element's prose definition (the gem's `definition`
+    /// attribute), when the host supplies one.
+    pub definition: Option<String>,
     pub children: Vec<Element>,
 }
 
+impl Element {
+    /// Appends `child` to this element's children (the gem's
+    /// `add_child`; the gem returns the child, the Rust form returns
+    /// `&mut Self` so a build can chain).
+    pub fn add_child(&mut self, child: Element) -> &mut Self {
+        self.children.push(child);
+        self
+    }
+
+    /// Depth-first enumeration of the subtree rooted at this element
+    /// (the gem's `each`): the element itself first, then each child's
+    /// subtree in order.
+    pub fn iter(&self) -> DepthFirst<'_> {
+        DepthFirst { stack: vec![self] }
+    }
+}
+
+/// Pre-order depth-first iterator over an [`Element`] subtree — the
+/// iterator form of the gem's `ContentElement#each`.
+pub struct DepthFirst<'a> {
+    stack: Vec<&'a Element>,
+}
+
+impl<'a> Iterator for DepthFirst<'a> {
+    type Item = &'a Element;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let element = self.stack.pop()?;
+        for child in element.children.iter().rev() {
+            self.stack.push(child);
+        }
+        Some(element)
+    }
+}
+
+/// The output of a labeling run (the gem's `Runtime::Result`): the
+/// [`Label`] assigned to each content element, in document order,
+/// with lookup by element identity.
+#[derive(Debug, Clone, Default)]
+pub struct Result {
+    entries: Vec<Label>,
+    /// Element address (the gem keys its map `compare_by_identity`)
+    /// to entry index.
+    by_element: HashMap<usize, usize>,
+    /// Labels keyed by the content element id; elements without an id
+    /// are omitted.
+    by_element_id: HashMap<String, Label>,
+}
+
+impl Result {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Records `label` for `element` (the gem's `add`). The gem keys
+    /// the element identity from the label's runtime backref; this
+    /// port's Label carries no backref, so the element travels with
+    /// the call. Identity is the element's address.
+    pub fn add(&mut self, element: &Element, label: Label) {
+        self.insert(element as *const Element as usize, element.id.clone(), label);
+    }
+
+    /// Engine-side insertion keyed by the element address captured
+    /// during the walk — render no longer holds the element
+    /// reference.
+    fn add_for(&mut self, element_addr: usize, element_id: &str, label: Label) {
+        self.insert(element_addr, element_id.to_string(), label);
+    }
+
+    fn insert(&mut self, element_addr: usize, element_id: String, label: Label) {
+        let index = self.entries.len();
+        self.entries.push(label.clone());
+        self.by_element.insert(element_addr, index);
+        if !element_id.is_empty() {
+            self.by_element_id.insert(element_id, label);
+        }
+    }
+
+    /// Iterates the labels in document order (the gem's `each`, the
+    /// `Enumerable` surface).
+    pub fn iter(&self) -> std::slice::Iter<'_, Label> {
+        self.entries.iter()
+    }
+
+    /// The number of labels (the gem's `size` / `length`).
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// True when the run assigned no labels (the gem's `empty?`).
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// The label for the given content element, or None (the gem's
+    /// `label_for`). Identity is the element's address, so a cloned
+    /// equal element does not resolve.
+    pub fn label_for(&self, element: &Element) -> Option<&Label> {
+        self.by_element
+            .get(&(element as *const Element as usize))
+            .map(|&index| &self.entries[index])
+    }
+
+    /// The rendered local label for the given content element, or
+    /// None (the gem's `local_for`).
+    pub fn local_for(&self, element: &Element) -> Option<&str> {
+        self.label_for(element).map(|label| label.value.as_str())
+    }
+
+    /// The rendered global label for the given content element, or
+    /// None (the gem's `global_for`).
+    pub fn global_for(&self, element: &Element) -> Option<&str> {
+        self.label_for(element).map(|label| label.reference.as_str())
+    }
+
+    /// Labels keyed by the content element id (the gem's
+    /// `labels_by_element_id`; elements without an id are omitted).
+    pub fn labels_by_element_id(&self) -> &HashMap<String, Label> {
+        &self.by_element_id
+    }
+}
+
+/// MN 112 "Label" — a machine-readable label assigned to a content
+/// element (the gem's `Kaleidl::Label`): the rendered assignment
+/// (`value`) and reference (`reference`) strings plus the intermediate
+/// values used to build them. The gem's runtime `element` backref is a
+/// conscious delta: this port's Label is plain data, identity travels
+/// through [`crate::Result`] instead.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Label {
+    /// The rendered assignment (local) label — the gem's `value`.
     pub value: String,
+    /// The rendered global (reference) label — the gem's
+    /// `global_value`.
     pub reference: String,
+    /// The ancestor-chain path joined with "." — the hierarchical
+    /// label the element's `%pn` descendants chain through; None when
+    /// the labeller carries no sequence.
+    pub hierarchical: Option<String>,
+    /// The raw sequence value at the element's position (the gem's
+    /// `sequence_value`); None when the labeller carries no sequence.
+    pub sequence_value: Option<String>,
+    /// The 1-based position of the element among its like-labeled
+    /// siblings under the declaring carrier.
+    pub position: Option<usize>,
+    /// The `id` property of the labeller that assigned the label (the
+    /// gem's `labeller_id`); None when the labeller declares no id.
+    pub labeller_id: Option<String>,
 }
 
 /// A profile document cannot be parsed (the gem's ParseError).
@@ -314,7 +567,7 @@ fn resolve_message_depth(
     value: &str,
     b: &Bindings,
     depth: usize,
-) -> Result<String, ResolutionError> {
+) -> std::result::Result<String, ResolutionError> {
     if depth > FLUENT_MAX_DEPTH {
         return Err(ResolutionError("catalog message nesting too deep".into()));
     }
@@ -383,7 +636,7 @@ fn resolve_message_depth(
 /// bound from the bindings, `{ message }` references resolved within
 /// the catalog — the default vocabulary plus the host labels).
 /// Mirrors the gem's rhoella-backed Renderer catalog resolution.
-pub fn resolve_message(value: &str, bindings: &Bindings) -> Result<String, ResolutionError> {
+pub fn resolve_message(value: &str, bindings: &Bindings) -> std::result::Result<String, ResolutionError> {
     resolve_message_depth(value, bindings, 0)
 }
 
@@ -392,7 +645,7 @@ pub fn resolve_message(value: &str, bindings: &Bindings) -> Result<String, Resol
 /// label template pattern with the bound values (the gem's
 /// Runtime::Renderer.render). A `%n`/`%pn` placeholder with no value
 /// bound is a profile error.
-pub fn render(pattern: &str, b: &Bindings) -> Result<String, ResolutionError> {
+pub fn render(pattern: &str, b: &Bindings) -> std::result::Result<String, ResolutionError> {
     const TOKENS: [(&str, &str); 4] =
         [("%pn", "pn"), ("%parent", "parent"), ("%self", "self"), ("%n", "n")];
     let mut out = String::new();
@@ -572,7 +825,7 @@ fn east_asian(fmt: &str, number: usize) -> String {
 /// alphanumeric system (MN 112 "labeling format"; the gem's
 /// Sequences::Formatters.format). Raises on an unknown format or a
 /// non-positive value.
-pub fn format_number(fmt: &str, number: usize) -> Result<String, Error> {
+pub fn format_number(fmt: &str, number: usize) -> std::result::Result<String, Error> {
     if number < 1 {
         return Err(Error::Other(format!(
             "sequence value must be positive, got {number}"
@@ -672,7 +925,7 @@ pub fn sequence_value(
     sequence: &Instance,
     position: usize,
     lookup: Option<SequenceLookup<'_>>,
-) -> Result<String, Error> {
+) -> std::result::Result<String, Error> {
     if sequence.instance_type == "NumericSequence" {
         numeric_value(sequence, position, lookup)
     } else {
@@ -684,7 +937,7 @@ fn numeric_value(
     sequence: &Instance,
     position: usize,
     lookup: Option<SequenceLookup<'_>>,
-) -> Result<String, Error> {
+) -> std::result::Result<String, Error> {
     let initial = sequence
         .properties
         .get("initial_value")
@@ -725,7 +978,7 @@ fn numeric_value(
     format_number(&fmt, raw.max(1) as usize)
 }
 
-fn character_value(sequence: &Instance, position: usize) -> Result<String, Error> {
+fn character_value(sequence: &Instance, position: usize) -> std::result::Result<String, Error> {
     let chars: Vec<String> = sequence
         .properties
         .get("characters")
@@ -806,7 +1059,7 @@ pub struct Resolver {
 }
 
 impl Resolver {
-    pub fn new(profile: Profile) -> Result<Self, ResolutionError> {
+    pub fn new(profile: Profile) -> std::result::Result<Self, ResolutionError> {
         let mut labellers_by_context: HashMap<String, HashMap<String, usize>> =
             HashMap::new();
         for (index, inst) in profile.instances.iter().enumerate() {
@@ -871,12 +1124,15 @@ impl Resolver {
 }
 
 struct Entry {
+    element_addr: usize,
     element_id: String,
     etype: String,
     labeller_index: usize,
     labeller_name: String,
+    labeller_id: Option<String>,
     carrier_object_id: usize,
     carrier_entry: Option<usize>,
+    position: usize,
     raw_value: Option<String>,
     parent_hier: Option<String>,
     hierarchical: Option<String>,
@@ -896,7 +1152,7 @@ struct Frame<'e> {
 /// `element_count_eq` and `element_count_lt` over the threshold. An
 /// unknown condition type raises — as the reference does — since a
 /// silently-false condition would pick the wrong template.
-pub fn condition_holds(condition: &serde_json::Value, total: usize) -> Result<bool, Error> {
+pub fn condition_holds(condition: &serde_json::Value, total: usize) -> std::result::Result<bool, Error> {
     let kind = condition.get("type").and_then(|v| v.as_str()).unwrap_or("");
     let threshold = condition
         .get("threshold")
@@ -929,6 +1185,7 @@ pub struct Engine {
     labels_input: HashMap<String, String>,
     plan: Vec<Entry>,
     totals: HashMap<(usize, String, String), usize>,
+    result: Result,
     pub labels: HashMap<String, Label>,
 }
 
@@ -936,19 +1193,28 @@ impl Engine {
     pub fn new(
         profile: Profile,
         labels: HashMap<String, String>,
-    ) -> Result<Self, Error> {
+    ) -> std::result::Result<Self, Error> {
         Ok(Engine {
             resolved: Resolver::new(profile)?,
             labels_input: labels,
             plan: Vec::new(),
             totals: HashMap::new(),
+            result: Result::new(),
             labels: HashMap::new(),
         })
     }
 
-    pub fn label(&mut self, tree: &Element) -> Result<&mut Self, Error> {
+    /// The output of the labeling run (the gem's `result` reader):
+    /// the labels in document order with lookup by element identity.
+    /// The id-keyed [`Engine::labels`] map stays available alongside.
+    pub fn result(&self) -> &Result {
+        &self.result
+    }
+
+    pub fn label(&mut self, tree: &Element) -> std::result::Result<&mut Self, Error> {
         self.plan = Vec::new();
         self.totals = HashMap::new();
+        self.result = Result::new();
         self.labels = HashMap::new();
         let mut ancestors: Vec<Frame> = Vec::new();
         self.walk(tree, &mut ancestors)?;
@@ -960,7 +1226,7 @@ impl Engine {
         &mut self,
         element: &'e Element,
         ancestors: &mut Vec<Frame<'e>>,
-    ) -> Result<(), Error> {
+    ) -> std::result::Result<(), Error> {
         let own = self.resolve_own_label(element, ancestors);
         let mut frame = Frame {
             element,
@@ -1014,8 +1280,9 @@ impl Engine {
         labeller_index: usize,
         carrier_element: &Element,
         ancestors: &[Frame],
-    ) -> Result<usize, Error> {
+    ) -> std::result::Result<usize, Error> {
         let carrier_object_id = carrier_element as *const Element as usize;
+        let element_addr = element as *const Element as usize;
         // A self-associated element (it declares its own context) is its
         // own scope instance: `%parent` resolves to its own label.
         let scope_entry: Option<usize> = if element.context.is_some() {
@@ -1032,6 +1299,11 @@ impl Engine {
             .map(|index| self.plan[index].hierarchical.clone())
             .flatten();
         let labeller_name = self.resolved.labeller(labeller_index).name.clone();
+        let labeller_id = self
+            .resolved
+            .labeller(labeller_index)
+            .prop_str("id")
+            .map(str::to_string);
         let sequence_ref = self.resolved.labeller(labeller_index).ref_("sequence");
         let position = self.increment_counter(
             carrier_object_id,
@@ -1041,12 +1313,15 @@ impl Engine {
         let raw_value = self.sequence_raw(&sequence_ref, position)?;
         let hierarchical = join_hierarchical(&parent_hier, &raw_value);
         let entry = Entry {
+            element_addr,
             element_id: element.id.clone(),
             etype: element.etype.clone(),
             labeller_index,
             labeller_name,
+            labeller_id,
             carrier_object_id,
             carrier_entry: scope_entry,
+            position,
             raw_value,
             parent_hier,
             hierarchical,
@@ -1065,7 +1340,7 @@ impl Engine {
         &self,
         labeller_index: usize,
         ancestors: &[Frame],
-    ) -> Result<Option<usize>, Error> {
+    ) -> std::result::Result<Option<usize>, Error> {
         let labeller = self.resolved.labeller(labeller_index);
         let parent_name = labeller.ref_("parent");
         if parent_name.is_empty() {
@@ -1126,7 +1401,7 @@ impl Engine {
         &self,
         sequence_ref: &str,
         position: usize,
-    ) -> Result<Option<String>, Error> {
+    ) -> std::result::Result<Option<String>, Error> {
         if sequence_ref.is_empty() {
             return Ok(None);
         }
@@ -1138,7 +1413,7 @@ impl Engine {
         )?))
     }
 
-    fn lookup_sequence(&self, name: &str) -> Result<Instance, Error> {
+    fn lookup_sequence(&self, name: &str) -> std::result::Result<Instance, Error> {
         if let Some(index) = self.resolved.profile.index_of(name) {
             let instance = self.resolved.profile.instance(index);
             if instance.instance_type == "NumericSequence"
@@ -1156,7 +1431,7 @@ impl Engine {
         &self,
         template_refs: &[String],
         total: usize,
-    ) -> Result<Option<usize>, Error> {
+    ) -> std::result::Result<Option<usize>, Error> {
         let indices: Vec<usize> = template_refs
             .iter()
             .filter_map(|name| self.resolved.profile.index_of(name))
@@ -1177,7 +1452,7 @@ impl Engine {
             .copied())
     }
 
-    fn render(&mut self) -> Result<(), Error> {
+    fn render(&mut self) -> std::result::Result<(), Error> {
         for i in 0..self.plan.len() {
             let (labeller_index, labeller_name, carrier_id, parent_hier) = {
                 let entry = &self.plan[i];
@@ -1234,12 +1509,26 @@ impl Engine {
             let entry = &mut self.plan[i];
             entry.local = Some(local.clone());
             entry.global = Some(global.clone());
+            let label = Label {
+                value: local.clone(),
+                reference: global.clone(),
+                hierarchical: entry.hierarchical.clone(),
+                sequence_value: entry.raw_value.clone(),
+                position: Some(entry.position),
+                labeller_id: entry.labeller_id.clone(),
+            };
+            self.result
+                .add_for(entry.element_addr, &entry.element_id, label);
             if !entry.element_id.is_empty() {
                 self.labels.insert(
                     entry.element_id.clone(),
                     Label {
                         value: local,
                         reference: global,
+                        hierarchical: entry.hierarchical.clone(),
+                        sequence_value: entry.raw_value.clone(),
+                        position: Some(entry.position),
+                        labeller_id: entry.labeller_id.clone(),
                     },
                 );
             }
