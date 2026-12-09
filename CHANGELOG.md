@@ -30,6 +30,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   [kaleidl/kaleidl-testsuite](https://github.com/kaleidl/kaleidl-testsuite)
   at v0.1.1 (engine-verified against kaleidl/kaleidl @ 49bfcd4);
   `TESTSUITE_REF` re-pinned to match.
+- Bindings live in the language runtime repos (kaleidl-ruby magnus
+  gem, kaleidl-py PyO3 build).
 
 ## [0.1.2] - 2026-11-30
 
