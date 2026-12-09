@@ -1,13 +1,2 @@
 /target
 Cargo.lock
-# rb-sys compile task output (rake compile / gem install)
-/bindings/ruby/tmp/
-/bindings/ruby/lib/kaleidl_ruby/
-/bindings/ruby/*.gem
-# bundler + rake build artifacts (bundle install, rake build)
-/bindings/ruby/.bundle/
-/bindings/ruby/vendor/
-/bindings/ruby/Gemfile.lock
-/bindings/ruby/pkg/
-# release-python workflow build output (maturin build --out dist)
-/dist/
