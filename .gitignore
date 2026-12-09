@@ -1,2 +1,6 @@
 /target
 Cargo.lock
+# rb-sys compile task output (rake compile / gem install)
+/bindings/ruby/tmp/
+/bindings/ruby/lib/kaleidl_ruby/
+/bindings/ruby/*.gem

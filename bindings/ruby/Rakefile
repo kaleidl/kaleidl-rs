@@ -1,0 +1,11 @@
+# frozen_string_literal: true
+
+require "rb_sys/extensiontask"
+
+GEMSPEC = Gem::Specification.load("kaleidl-ruby.gemspec")
+
+RbSys::ExtensionTask.new("kaleidl_ruby", GEMSPEC) do |ext|
+  ext.lib_dir = "lib/kaleidl_ruby"
+end
+
+task default: :compile

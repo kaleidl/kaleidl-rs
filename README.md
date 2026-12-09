@@ -23,3 +23,39 @@ fallback plus host i18n tables, and the full sequence model
 increment, cycle length and base sequences; CharacterSequence
 expansion rules; the builtin registry incl. arabic-indic, East-Asian,
 Cyrillic, Greek and Hebrew sequences).
+
+## Bindings
+
+The repo is a Cargo workspace: the root stays the `kaleidl` core
+crate, and two thin binding crates consume it (zero labeling logic —
+they only convert between host values and the core's data model and
+raise the core's typed errors as host exceptions). Both expose the
+same surface — profile loading (`load_profile(path)`,
+`load_yaml(source)`, `load_lml(source)`), `Engine.label` /
+`label(profile, tree, labels=None)`, `sequence_value`,
+`lookup_sequence`, `version` — and both release as runtime 0.1.1
+(fleet scheme: engine MAJOR.MINOR 0.1 + runtime increment 1).
+
+**Ruby** — `bindings/ruby/` (gem `kaleidl-ruby` 0.1.1), a
+[magnus](https://crates.io/crates/magnus) extension exposing
+`Kaleidl::Native`, packaged as a standard rb-sys gem: the extension
+crate lives at `ext/kaleidl_ruby/` (`cdylib`), the `Rakefile` carries
+the rb-sys compile task, and `gem install kaleidl-ruby` compiles it.
+
+```sh
+# build/test the extension (needs a Ruby toolchain with headers)
+cargo test -p kaleidl_ruby_gem
+# or, as a gem
+cd bindings/ruby && gem install rake rb_sys && rake compile
+```
+
+**Python** — `bindings/python/` (package `kaleidl` 0.1.1), a
+[PyO3](https://crates.io/crates/pyo3) module built with
+[maturin](https://www.maturin.rs) (`module-name = "kaleidl"`).
+
+```sh
+# build/test the module (links the local python3 dev environment)
+cargo test -p kaleidl_python
+# or, as a wheel
+cd bindings/python && pip install maturin && maturin develop
+```
