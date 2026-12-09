@@ -8,16 +8,10 @@ name: release-ruby
 # (release-ruby.yml) and a blank environment.
 # For the very first publish (the gem does not exist yet, so the
 # registration is a *pending* trusted publisher) pass the RubyGems.org
-# account ID that owns the gem in the `owner` dispatch input.
 # Versions are bumped by maintainers before dispatching.
 
 on:
   workflow_dispatch:
-    inputs:
-      owner:
-        description: >-
-          RubyGems.org account ID owning the gem — only for the first
-          publish via a pending trusted publisher; blank afterwards.
         required: false
         default: ""
 
@@ -45,8 +39,6 @@ jobs:
         run: bundle exec rake build
       - name: Configure RubyGems credentials (Trusted Publishing)
         uses: rubygems/configure-rubygems-credentials@v2.1.0
-        with:
-          owner: ${{ inputs.owner }}
       - name: Push the gem to rubygems.org
         run: |
           set -euo pipefail
