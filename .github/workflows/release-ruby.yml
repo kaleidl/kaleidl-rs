@@ -1,0 +1,61 @@
+name: release-ruby
+
+# Publishes the kaleidl-ruby gem to rubygems.org via Trusted Publishing
+# (OIDC). No token/API-key secrets: rubygems/configure-rubygems-credentials
+# exchanges the Actions OIDC token (id-token: write) for a short-lived push
+# credential, then `gem push` uses it. The rubygems.org trusted publisher
+# for the gem registers this repository, this workflow filename
+# (release-ruby.yml) and a blank environment.
+# For the very first publish (the gem does not exist yet, so the
+# registration is a *pending* trusted publisher) pass the RubyGems.org
+# account ID that owns the gem in the `owner` dispatch input.
+# Versions are bumped by maintainers before dispatching.
+
+on:
+  workflow_dispatch:
+    inputs:
+      owner:
+        description: >-
+          RubyGems.org account ID owning the gem — only for the first
+          publish via a pending trusted publisher; blank afterwards.
+        required: false
+        default: ""
+
+permissions:
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: bindings/ruby
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+      - name: Install gem dependencies
+        run: bundle install
+      # Prove the rb-sys compile task builds the extension before shipping.
+      - name: Compile the magnus extension (rb-sys compile task)
+        run: bundle exec rake compile
+      - name: Build the gem
+        run: bundle exec rake build
+      - name: Configure RubyGems credentials (Trusted Publishing)
+        uses: rubygems/configure-rubygems-credentials@v2.1.0
+        with:
+          owner: ${{ inputs.owner }}
+      - name: Push the gem to rubygems.org
+        run: |
+          set -euo pipefail
+          for f in pkg/*.gem; do
+            push_out=$(gem push "$f" 2>&1) && rc=0 || rc=$?
+            echo "$push_out"
+            if [ "$rc" -ne 0 ] && printf '%s' "$push_out" | grep -qiE 'already been pushed|Repushing of gem versions is not allowed'; then
+              echo "::notice title=Idempotent publish::$f already on rubygems.org; treating as success."
+              continue
+            fi
+            exit "$rc"
+          done

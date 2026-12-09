@@ -1,0 +1,10 @@
+# frozen_string_literal: true
+
+source "https://rubygems.org"
+
+# rake + rb_sys come from the gemspec's development dependencies; the
+# bundler gem_tasks (build/install) live in the Rakefile. rake-compiler
+# provides the Rake::ExtensionTask that rb_sys' compile task extends.
+gemspec
+
+gem "rake-compiler", "~> 1.2"

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "rb_sys/extensiontask"
+require "bundler/gem_tasks"
 
 GEMSPEC = Gem::Specification.load("kaleidl-ruby.gemspec")
 
