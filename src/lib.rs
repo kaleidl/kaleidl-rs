@@ -21,6 +21,37 @@ pub use lml::{
 use serde::Deserialize;
 use std::collections::HashMap;
 
+/// Loads a LADL profile from a file path, dispatching on the file
+/// extension: `.yaml`/`.yml` (case-insensitive) parse through serde_yaml,
+/// any other extension parses as the LML realization through the
+/// [`crate::lml`] path. MN 112 "Label style realizations" defines both
+/// as equally valid — equivalent realizations derive the same instance
+/// data. Mirrors `Kaleidl.load_profile` /
+/// `Kaleidl::ProfileLoader.load_file`.
+pub fn load_profile(path: &str) -> Result<Profile, Error> {
+    let extension = std::path::Path::new(path)
+        .extension()
+        .and_then(std::ffi::OsStr::to_str)
+        .map(|ext| ext.to_ascii_lowercase());
+    match extension.as_deref() {
+        Some("yaml") | Some("yml") => load_yaml_file(path),
+        _ => load_lml_file(path).map_err(Error::from),
+    }
+}
+
+/// Parse a YAML-profile source string into a Profile (the gem's
+/// `ProfileLoader.load_yaml`).
+pub fn load_yaml(source: &str) -> Result<Profile, Error> {
+    serde_yaml::from_str(source)
+        .map_err(|err| ParseError(format!("YAML profile parse failed: {err}")).into())
+}
+
+fn load_yaml_file(path: &str) -> Result<Profile, Error> {
+    let source = std::fs::read_to_string(path)
+        .map_err(|err| ParseError(format!("cannot read {path}: {err}")))?;
+    load_yaml(&source)
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Instance {
     pub name: String,
@@ -31,7 +62,10 @@ pub struct Instance {
 }
 
 impl Instance {
-    fn ref_(&self, key: &str) -> String {
+    /// The value of a single-reference property: the referenced
+    /// instance name for a bare `{ref:}` mapping or plain string,
+    /// empty when the property is absent.
+    pub fn ref_(&self, key: &str) -> String {
         match self.properties.get(key) {
             Some(serde_json::Value::Object(map)) => map
                 .get("ref")
@@ -43,7 +77,9 @@ impl Instance {
         }
     }
 
-    fn refs(&self, key: &str) -> Vec<String> {
+    /// The referenced instance names of a (possibly single-valued)
+    /// reference-list property.
+    pub fn refs(&self, key: &str) -> Vec<String> {
         let value = match self.properties.get(key) {
             Some(v) => v,
             None => return Vec::new(),
@@ -66,22 +102,26 @@ impl Instance {
             .collect()
     }
 
-    fn prop_str(&self, key: &str) -> Option<&str> {
+    /// The string value of a property, or None when absent.
+    pub fn prop_str(&self, key: &str) -> Option<&str> {
         self.properties.get(key).and_then(|v| v.as_str())
     }
 
-    fn pattern(&self) -> String {
+    pub fn pattern(&self) -> String {
         self.prop_str("pattern").unwrap_or("").to_string()
     }
 
-    fn condition(&self) -> Option<&serde_json::Value> {
+    /// The label-context condition mapping of a template instance.
+    pub fn condition(&self) -> Option<&serde_json::Value> {
         self.properties.get("condition")
     }
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Profile {
-    instances: Vec<Instance>,
+    /// The instance list in declaration order; later declarations of
+    /// the same name override earlier ones (the first position wins).
+    pub instances: Vec<Instance>,
 }
 
 impl Profile {
@@ -108,6 +148,20 @@ pub struct Label {
     pub reference: String,
 }
 
+/// A profile document cannot be parsed (the gem's ParseError).
+#[derive(Debug)]
+pub struct ParseError(pub String);
+
+impl std::fmt::Display for ParseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl std::error::Error for ParseError {}
+
+/// A profile references an instance that does not exist (the gem's
+/// ResolutionError).
 #[derive(Debug)]
 pub struct ResolutionError(pub String);
 
@@ -119,9 +173,84 @@ impl std::fmt::Display for ResolutionError {
 
 impl std::error::Error for ResolutionError {}
 
-/// The English label vocabulary backing `{key}` tokens — the isodoc
-/// i18n key set; hosts supply language tables through `Engine::new`.
-const LABEL_VOCABULARY: &[(&str, &str)] = &[
+/// A sequence is asked for a position it cannot produce — e.g. a
+/// CharacterSequence with expansion rule "none" past its end (the gem's
+/// SequenceExhaustedError).
+#[derive(Debug)]
+pub struct SequenceExhaustedError(pub String);
+
+impl std::fmt::Display for SequenceExhaustedError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl std::error::Error for SequenceExhaustedError {}
+
+/// The common LADL failure base (the gem's Kaleidl::Error): every
+/// engine and loader failure is one of its typed variants; the inner
+/// types are the `source` of each variant.
+#[derive(Debug)]
+pub enum Error {
+    Parse(ParseError),
+    Resolution(ResolutionError),
+    SequenceExhausted(SequenceExhaustedError),
+    /// A failure raised on the gem's base class itself — an unknown
+    /// condition type, labeling format or expansion rule.
+    Other(String),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Parse(err) => write!(f, "{err}"),
+            Error::Resolution(err) => write!(f, "{err}"),
+            Error::SequenceExhausted(err) => write!(f, "{err}"),
+            Error::Other(message) => write!(f, "{message}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Error::Parse(err) => Some(err),
+            Error::Resolution(err) => Some(err),
+            Error::SequenceExhausted(err) => Some(err),
+            Error::Other(_) => None,
+        }
+    }
+}
+
+impl From<ParseError> for Error {
+    fn from(err: ParseError) -> Self {
+        Error::Parse(err)
+    }
+}
+
+impl From<ResolutionError> for Error {
+    fn from(err: ResolutionError) -> Self {
+        Error::Resolution(err)
+    }
+}
+
+impl From<SequenceExhaustedError> for Error {
+    fn from(err: SequenceExhaustedError) -> Self {
+        Error::SequenceExhausted(err)
+    }
+}
+
+impl From<LmlError> for Error {
+    fn from(err: LmlError) -> Self {
+        // LML parse failures raise ParseError in the gem.
+        Error::Parse(ParseError(err.0))
+    }
+}
+
+/// The English label vocabulary backing `{key}` tokens (the gem's
+/// Runtime::Defaults::LABEL_VOCABULARY) — the isodoc i18n key set;
+/// hosts supply language tables through `Engine::new`.
+pub const LABEL_VOCABULARY: &[(&str, &str)] = &[
     ("clause", "Clause"),
     ("subclause", "Clause"),
     ("annex", "Annex"),
@@ -144,7 +273,7 @@ const LABEL_VOCABULARY: &[(&str, &str)] = &[
     ("inform_annex", "informative"),
 ];
 
-fn label_vocabulary(key: &str) -> Option<&'static str> {
+pub fn label_vocabulary(key: &str) -> Option<&'static str> {
     LABEL_VOCABULARY
         .iter()
         .find(|(k, _)| *k == key)
@@ -160,22 +289,32 @@ fn is_vocab_key(s: &str) -> bool {
     chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-struct Bindings<'l> {
-    n: Option<String>,
-    pn: Option<String>,
-    parent: Option<String>,
-    self_: Option<String>,
-    labels: &'l HashMap<String, String>,
+/// The render bindings (the gem's Renderer bindings hash): the
+/// sequence value, the parent labeller value, the carrier element's
+/// rendered global label, the element's own local label, and the host
+/// labels dictionary.
+pub struct Bindings<'l> {
+    pub n: Option<String>,
+    pub pn: Option<String>,
+    pub parent: Option<String>,
+    pub self_: Option<String>,
+    pub labels: &'l HashMap<String, String>,
 }
 
-const FLUENT_MAX_DEPTH: usize = 5;
+/// Catalog message nesting bound: `{ message }` references resolve
+/// within the catalog at most this deep.
+pub const FLUENT_MAX_DEPTH: usize = 5;
 
 // Label catalog values are Fluent message patterns (metanorma/
 // fluent-min semantics): `{ $var }` placeables bind from the labeller
 // bindings, `{ message }` references resolve within the catalog
 // (default vocabulary + host labels), depth is bounded, and a missing
 // variable renders as its own literal `{ name }`.
-fn resolve_message(value: &str, b: &Bindings, depth: usize) -> Result<String, ResolutionError> {
+fn resolve_message_depth(
+    value: &str,
+    b: &Bindings,
+    depth: usize,
+) -> Result<String, ResolutionError> {
     if depth > FLUENT_MAX_DEPTH {
         return Err(ResolutionError("catalog message nesting too deep".into()));
     }
@@ -214,7 +353,7 @@ fn resolve_message(value: &str, b: &Bindings, depth: usize) -> Result<String, Re
                             .or_else(|| label_vocabulary(inner).map(str::to_string));
                         match ref_value {
                             Some(v) => {
-                                out.push_str(&resolve_message(&v, b, depth + 1)?);
+                                out.push_str(&resolve_message_depth(&v, b, depth + 1)?);
                             }
                             None => {
                                 return Err(ResolutionError(format!(
@@ -240,7 +379,20 @@ fn resolve_message(value: &str, b: &Bindings, depth: usize) -> Result<String, Re
     Ok(out)
 }
 
-fn render(pattern: &str, b: &Bindings) -> Result<String, ResolutionError> {
+/// Resolve a catalog message (a Fluent pattern: `{ $var }` placeables
+/// bound from the bindings, `{ message }` references resolved within
+/// the catalog — the default vocabulary plus the host labels).
+/// Mirrors the gem's rhoella-backed Renderer catalog resolution.
+pub fn resolve_message(value: &str, bindings: &Bindings) -> Result<String, ResolutionError> {
+    resolve_message_depth(value, bindings, 0)
+}
+
+/// MN 112 "string interpolation": substitutes the placeholders `%n`,
+/// `%pn`, `%parent`, `%self` and the `{key}` vocabulary tokens in a
+/// label template pattern with the bound values (the gem's
+/// Runtime::Renderer.render). A `%n`/`%pn` placeholder with no value
+/// bound is a profile error.
+pub fn render(pattern: &str, b: &Bindings) -> Result<String, ResolutionError> {
     const TOKENS: [(&str, &str); 4] =
         [("%pn", "pn"), ("%parent", "parent"), ("%self", "self"), ("%n", "n")];
     let mut out = String::new();
@@ -283,7 +435,7 @@ fn render(pattern: &str, b: &Bindings) -> Result<String, ResolutionError> {
                         .map(String::as_str)
                         .or_else(|| label_vocabulary(inner));
                     match label {
-                        Some(v) => out.push_str(&resolve_message(v, b, 0)?),
+                        Some(v) => out.push_str(&resolve_message(v, b)?),
                         None => {
                             return Err(ResolutionError(format!(
                                 "template {:?} uses {{{}}} but the key is in \
@@ -368,8 +520,8 @@ fn cjk_units(fmt: &str) -> Option<&'static [&'static str; 10]> {
 }
 
 // Bijective (spreadsheet-style) decomposition of a 1-based number
-// into digits of the given radix.
-fn digits(number: usize, radix: usize) -> Vec<usize> {
+// into digits of the given radix (the gem's Sequences.digits).
+pub fn digits(number: usize, radix: usize) -> Vec<usize> {
     let mut out = Vec::new();
     let mut n = number;
     while n > 0 {
@@ -417,10 +569,12 @@ fn east_asian(fmt: &str, number: usize) -> String {
 }
 
 /// Labeling formats: renders a 1-based numeric value in a particular
-/// alphanumeric system (MN 112 "labeling format").
-fn format_number(fmt: &str, number: usize) -> Result<String, ResolutionError> {
+/// alphanumeric system (MN 112 "labeling format"; the gem's
+/// Sequences::Formatters.format). Raises on an unknown format or a
+/// non-positive value.
+pub fn format_number(fmt: &str, number: usize) -> Result<String, Error> {
     if number < 1 {
-        return Err(ResolutionError(format!(
+        return Err(Error::Other(format!(
             "sequence value must be positive, got {number}"
         )));
     }
@@ -439,7 +593,7 @@ fn format_number(fmt: &str, number: usize) -> Result<String, ResolutionError> {
             })
             .collect()),
         "chinese" | "japanese" | "korean" => Ok(east_asian(fmt, number)),
-        other => Err(ResolutionError(format!(
+        other => Err(Error::Other(format!(
             "unknown labeling format: {other:?}"
         ))),
     }
@@ -461,7 +615,10 @@ fn char_sequence_spec(characters: Vec<String>) -> (&'static str, serde_json::Val
 
 // The default sequences required of a LADL-compliant runtime (MN 112
 // "NumericSequence"); built fresh on each lookup.
-fn builtin_sequence(name: &str) -> Option<Instance> {
+/// The builtin default sequence registry lookup (the gem's
+/// Sequences::Registry.lookup): the fifteen MN 112 default sequences
+/// by instance name, built fresh on each lookup.
+pub fn builtin_sequence(name: &str) -> Option<Instance> {
     let (instance_type, properties) = match name {
         "DecimalNumericSequence" => numeric_spec("decimal"),
         "ArabicNumericSequence" => numeric_spec("arabic_indic"),
@@ -503,13 +660,153 @@ fn builtin_sequence(name: &str) -> Option<Instance> {
     })
 }
 
-struct Resolver {
+/// The base-sequence reference resolver passed to [`sequence_value`]:
+/// an instance name mapped to its sequence model.
+pub type SequenceLookup<'a> = &'a dyn Fn(&str) -> Option<Instance>;
+
+/// Evaluate a sequence model at a 1-based position (MN 112
+/// Sequence#value_for_position; the gem's `Sequences.value_for`).
+/// `lookup` resolves NumericSequence base_sequence references; pass
+/// None to resolve base sequences against the builtin registry only.
+pub fn sequence_value(
+    sequence: &Instance,
+    position: usize,
+    lookup: Option<SequenceLookup<'_>>,
+) -> Result<String, Error> {
+    if sequence.instance_type == "NumericSequence" {
+        numeric_value(sequence, position, lookup)
+    } else {
+        character_value(sequence, position)
+    }
+}
+
+fn numeric_value(
+    sequence: &Instance,
+    position: usize,
+    lookup: Option<SequenceLookup<'_>>,
+) -> Result<String, Error> {
+    let initial = sequence
+        .properties
+        .get("initial_value")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(1);
+    let increment = sequence
+        .properties
+        .get("increment")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(1);
+    let raw = initial + (position as i64 - 1) * increment;
+    let base_name = sequence.ref_("base_sequence");
+    if !base_name.is_empty() {
+        let base = match lookup {
+            Some(lookup) => lookup(&base_name),
+            None => builtin_sequence(&base_name),
+        }
+        .ok_or_else(|| {
+            ResolutionError(format!(
+                "sequence references undefined base sequence {base_name:?}"
+            ))
+        })?;
+        return sequence_value(&base, raw.max(1) as usize, lookup);
+    }
+    let fmt = sequence.prop_str("format").unwrap_or("decimal").to_string();
+    let cycle_length = sequence
+        .properties
+        .get("cycle_length")
+        .and_then(|v| v.as_u64())
+        .filter(|length| *length > 0);
+    if let Some(length) = cycle_length {
+        let mut out = String::new();
+        for digit in digits(raw.max(1) as usize, length as usize) {
+            out.push_str(&format_number(&fmt, digit)?);
+        }
+        return Ok(out);
+    }
+    format_number(&fmt, raw.max(1) as usize)
+}
+
+fn character_value(sequence: &Instance, position: usize) -> Result<String, Error> {
+    let chars: Vec<String> = sequence
+        .properties
+        .get("characters")
+        .and_then(|v| v.as_array())
+        .map(|a| {
+            a.iter()
+                .map(|item| item.as_str().unwrap_or("").to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    if chars.is_empty() {
+        return Err(SequenceExhaustedError("sequence has no characters".to_string()).into());
+    }
+    let pos = position - 1;
+    if pos < chars.len() {
+        return Ok(chars[pos].clone());
+    }
+    let size = chars.len();
+    let cycle = pos / size;
+    let rule = sequence.prop_str("expansion_rule");
+    match rule {
+        Some("repeat_label") => Ok(chars[pos % size].clone()),
+        Some("prepend_prefix") => {
+            let prefixes = prefixes_for(sequence, &chars);
+            Ok(format!(
+                "{}{}",
+                prefixes[(cycle - 1) % prefixes.len()],
+                chars[pos % size]
+            ))
+        }
+        Some("double_character") => Ok(chars[pos % size].repeat(cycle + 1)),
+        Some("append_suffix") => {
+            let suffixes = prefixes_for(sequence, &chars);
+            Ok(format!(
+                "{}{}",
+                chars[pos % size],
+                suffixes[(cycle - 1) % suffixes.len()]
+            ))
+        }
+        Some("none") | None => Err(SequenceExhaustedError(format!(
+            "sequence exhausted at position {} (expansion_rule none)",
+            pos + 1
+        ))
+        .into()),
+        Some(other) => Err(Error::Other(format!(
+            "unknown expansion_rule: {other:?}"
+        ))),
+    }
+}
+
+fn prefixes_for(sequence: &Instance, chars: &[String]) -> Vec<String> {
+    let raw = sequence.properties.get("expansion_prefix");
+    let mut prefixes: Vec<String> = match raw {
+        Some(serde_json::Value::Array(items)) => items
+            .iter()
+            .map(|item| item.as_str().unwrap_or("").to_string())
+            .filter(|s| !s.is_empty())
+            .collect(),
+        Some(serde_json::Value::String(s)) if !s.is_empty() => {
+            vec![s.clone()]
+        }
+        _ => Vec::new(),
+    };
+    if prefixes.is_empty() {
+        prefixes = chars.to_vec();
+    }
+    prefixes
+}
+
+/// Wires a loaded Profile into the indexes the engine needs —
+/// labellers by context instance and element type, and the
+/// labeller-tree ancestor chain used for `%pn` resolution. Mirrors the
+/// gem's Runtime::Resolver (indexes hold profile positions; use
+/// [`Resolver::labeller`] to dereference).
+pub struct Resolver {
     profile: Profile,
     labellers_by_context: HashMap<String, HashMap<String, usize>>,
 }
 
 impl Resolver {
-    fn new(profile: Profile) -> Result<Self, ResolutionError> {
+    pub fn new(profile: Profile) -> Result<Self, ResolutionError> {
         let mut labellers_by_context: HashMap<String, HashMap<String, usize>> =
             HashMap::new();
         for (index, inst) in profile.instances.iter().enumerate() {
@@ -535,15 +832,21 @@ impl Resolver {
         })
     }
 
-    fn labeller_index_for_context(&self, context: &str, etype: &str) -> Option<usize> {
+    /// The labeller bound to `context` (a context instance name) for
+    /// elements of `etype`, as its profile index.
+    pub fn labeller_index_for_context(&self, context: &str, etype: &str) -> Option<usize> {
         self.labellers_by_context.get(context)?.get(etype).copied()
     }
 
-    fn labeller(&self, index: usize) -> &Instance {
+    /// The labeller instance at the given profile index.
+    pub fn labeller(&self, index: usize) -> &Instance {
         &self.profile.instances[index]
     }
 
-    fn ancestor_chain(&self, labeller_name: &str) -> Vec<String> {
+    /// The self-inclusive ancestor chain of the given labeller instance
+    /// name: the labeller itself followed by its parent, grandparent,
+    /// ... in the labeller tree.
+    pub fn ancestor_chain(&self, labeller_name: &str) -> Vec<String> {
         let mut chain = vec![labeller_name.to_string()];
         let mut seen = std::collections::HashSet::from([labeller_name.to_string()]);
         let mut current = labeller_name.to_string();
@@ -559,6 +862,11 @@ impl Resolver {
             current = parent;
         }
         chain
+    }
+
+    /// The profile the resolver indexes.
+    pub fn profile(&self) -> &Profile {
+        &self.profile
     }
 }
 
@@ -582,16 +890,26 @@ struct Frame<'e> {
     entry: Option<usize>,
 }
 
-fn condition_holds(condition: &serde_json::Value, total: usize) -> bool {
+/// Evaluate a label-context condition against the total count of
+/// like-labeled elements in the same context (MN 112
+/// LabelContextCondition#evaluate): `element_count_gt`,
+/// `element_count_eq` and `element_count_lt` over the threshold. An
+/// unknown condition type raises — as the reference does — since a
+/// silently-false condition would pick the wrong template.
+pub fn condition_holds(condition: &serde_json::Value, total: usize) -> Result<bool, Error> {
     let kind = condition.get("type").and_then(|v| v.as_str()).unwrap_or("");
     let threshold = condition
         .get("threshold")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(0) as usize;
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    let total = total as i64;
     match kind {
-        "element_count_gt" => total > threshold,
-        "element_count_lt" => total < threshold,
-        _ => false,
+        "element_count_gt" => Ok(total > threshold),
+        "element_count_eq" => Ok(total == threshold),
+        "element_count_lt" => Ok(total < threshold),
+        other => Err(Error::Other(format!(
+            "unknown label context condition type: {other:?}"
+        ))),
     }
 }
 
@@ -618,7 +936,7 @@ impl Engine {
     pub fn new(
         profile: Profile,
         labels: HashMap<String, String>,
-    ) -> Result<Self, ResolutionError> {
+    ) -> Result<Self, Error> {
         Ok(Engine {
             resolved: Resolver::new(profile)?,
             labels_input: labels,
@@ -628,7 +946,7 @@ impl Engine {
         })
     }
 
-    pub fn label(&mut self, tree: &Element) -> Result<&mut Self, ResolutionError> {
+    pub fn label(&mut self, tree: &Element) -> Result<&mut Self, Error> {
         self.plan = Vec::new();
         self.totals = HashMap::new();
         self.labels = HashMap::new();
@@ -642,7 +960,7 @@ impl Engine {
         &mut self,
         element: &'e Element,
         ancestors: &mut Vec<Frame<'e>>,
-    ) -> Result<(), ResolutionError> {
+    ) -> Result<(), Error> {
         let own = self.resolve_own_label(element, ancestors);
         let mut frame = Frame {
             element,
@@ -696,7 +1014,7 @@ impl Engine {
         labeller_index: usize,
         carrier_element: &Element,
         ancestors: &[Frame],
-    ) -> Result<usize, ResolutionError> {
+    ) -> Result<usize, Error> {
         let carrier_object_id = carrier_element as *const Element as usize;
         // A self-associated element (it declares its own context) is its
         // own scope instance: `%parent` resolves to its own label.
@@ -747,7 +1065,7 @@ impl Engine {
         &self,
         labeller_index: usize,
         ancestors: &[Frame],
-    ) -> Result<Option<usize>, ResolutionError> {
+    ) -> Result<Option<usize>, Error> {
         let labeller = self.resolved.labeller(labeller_index);
         let parent_name = labeller.ref_("parent");
         if parent_name.is_empty() {
@@ -808,15 +1126,19 @@ impl Engine {
         &self,
         sequence_ref: &str,
         position: usize,
-    ) -> Result<Option<String>, ResolutionError> {
+    ) -> Result<Option<String>, Error> {
         if sequence_ref.is_empty() {
             return Ok(None);
         }
         let sequence = self.lookup_sequence(sequence_ref)?;
-        Ok(Some(self.sequence_value(&sequence, position)?))
+        Ok(Some(sequence_value(
+            &sequence,
+            position,
+            Some(&|name| self.lookup_sequence(name).ok()),
+        )?))
     }
 
-    fn lookup_sequence(&self, name: &str) -> Result<Instance, ResolutionError> {
+    fn lookup_sequence(&self, name: &str) -> Result<Instance, Error> {
         if let Some(index) = self.resolved.profile.index_of(name) {
             let instance = self.resolved.profile.instance(index);
             if instance.instance_type == "NumericSequence"
@@ -825,155 +1147,37 @@ impl Engine {
                 return Ok(instance.clone());
             }
         }
-        builtin_sequence(name).ok_or_else(|| {
-            ResolutionError(format!("undefined sequence: {name:?}"))
-        })
+        builtin_sequence(name)
+            .ok_or_else(|| ResolutionError(format!("undefined sequence: {name:?}")))
+            .map_err(Error::from)
     }
 
-    fn sequence_value(
+    fn select_template(
         &self,
-        sequence: &Instance,
-        position: usize,
-    ) -> Result<String, ResolutionError> {
-        if sequence.instance_type == "NumericSequence" {
-            self.numeric_value(sequence, position)
-        } else {
-            self.character_value(sequence, position)
-        }
-    }
-
-    fn numeric_value(
-        &self,
-        sequence: &Instance,
-        position: usize,
-    ) -> Result<String, ResolutionError> {
-        let initial = sequence
-            .properties
-            .get("initial_value")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(1);
-        let increment = sequence
-            .properties
-            .get("increment")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(1);
-        let raw = initial + (position as i64 - 1) * increment;
-        let base_name = sequence.ref_("base_sequence");
-        if !base_name.is_empty() {
-            let base = self.lookup_sequence(&base_name)?;
-            return self.sequence_value(&base, raw.max(1) as usize);
-        }
-        let fmt = sequence.prop_str("format").unwrap_or("decimal").to_string();
-        let cycle_length = sequence
-            .properties
-            .get("cycle_length")
-            .and_then(|v| v.as_u64())
-            .filter(|length| *length > 0);
-        if let Some(length) = cycle_length {
-            let mut out = String::new();
-            for digit in digits(raw.max(1) as usize, length as usize) {
-                out.push_str(&format_number(&fmt, digit)?);
-            }
-            return Ok(out);
-        }
-        format_number(&fmt, raw.max(1) as usize)
-    }
-
-    fn character_value(
-        &self,
-        sequence: &Instance,
-        position: usize,
-    ) -> Result<String, ResolutionError> {
-        let chars: Vec<String> = sequence
-            .properties
-            .get("characters")
-            .and_then(|v| v.as_array())
-            .map(|a| {
-                a.iter()
-                    .map(|item| item.as_str().unwrap_or("").to_string())
-                    .collect()
-            })
-            .unwrap_or_default();
-        if chars.is_empty() {
-            return Err(ResolutionError("sequence has no characters".to_string()));
-        }
-        let pos = position - 1;
-        if pos < chars.len() {
-            return Ok(chars[pos].clone());
-        }
-        let size = chars.len();
-        let cycle = pos / size;
-        let rule = sequence.prop_str("expansion_rule");
-        match rule {
-            Some("repeat_label") => Ok(chars[pos % size].clone()),
-            Some("prepend_prefix") => {
-                let prefixes = self.prefixes_for(sequence, &chars);
-                Ok(format!(
-                    "{}{}",
-                    prefixes[(cycle - 1) % prefixes.len()],
-                    chars[pos % size]
-                ))
-            }
-            Some("double_character") => Ok(chars[pos % size].repeat(cycle + 1)),
-            Some("append_suffix") => {
-                let suffixes = self.prefixes_for(sequence, &chars);
-                Ok(format!(
-                    "{}{}",
-                    chars[pos % size],
-                    suffixes[(cycle - 1) % suffixes.len()]
-                ))
-            }
-            Some("none") | None => Err(ResolutionError(format!(
-                "sequence exhausted at position {} (expansion_rule none)",
-                pos + 1
-            ))),
-            Some(other) => Err(ResolutionError(format!(
-                "unknown expansion_rule: {other:?}"
-            ))),
-        }
-    }
-
-    fn prefixes_for(&self, sequence: &Instance, chars: &[String]) -> Vec<String> {
-        let raw = sequence.properties.get("expansion_prefix");
-        let mut prefixes: Vec<String> = match raw {
-            Some(serde_json::Value::Array(items)) => items
-                .iter()
-                .map(|item| item.as_str().unwrap_or("").to_string())
-                .filter(|s| !s.is_empty())
-                .collect(),
-            Some(serde_json::Value::String(s)) if !s.is_empty() => {
-                vec![s.clone()]
-            }
-            _ => Vec::new(),
-        };
-        if prefixes.is_empty() {
-            prefixes = chars.to_vec();
-        }
-        prefixes
-    }
-
-    fn select_template(&self, template_refs: &[String], total: usize) -> Option<usize> {
+        template_refs: &[String],
+        total: usize,
+    ) -> Result<Option<usize>, Error> {
         let indices: Vec<usize> = template_refs
             .iter()
             .filter_map(|name| self.resolved.profile.index_of(name))
             .collect();
         for index in &indices {
             if let Some(condition) = self.resolved.profile.instance(*index).condition() {
-                if condition_holds(condition, total) {
-                    return Some(*index);
+                if condition_holds(condition, total)? {
+                    return Ok(Some(*index));
                 }
             }
         }
-        indices
+        Ok(indices
             .iter()
             .find(|index| {
                 self.resolved.profile.instance(**index).condition().is_none()
             })
             .or(indices.first())
-            .copied()
+            .copied())
     }
 
-    fn render(&mut self) -> Result<(), ResolutionError> {
+    fn render(&mut self) -> Result<(), Error> {
         for i in 0..self.plan.len() {
             let (labeller_index, labeller_name, carrier_id, parent_hier) = {
                 let entry = &self.plan[i];
@@ -992,12 +1196,13 @@ impl Engine {
             let total = self.totals.get(&key).copied().unwrap_or(1);
             let labeller = self.resolved.labeller(labeller_index);
             let template_refs = labeller.refs("template");
-            let Some(local_template) = self.select_template(&template_refs, total)
+            let Some(local_template) = self.select_template(&template_refs, total)?
             else {
                 return Err(ResolutionError(format!(
                     "labeller {:?} has no label template",
                     labeller_name
-                )));
+                ))
+                .into());
             };
             let carrier_global = self.plan[i]
                 .carrier_entry
@@ -1016,7 +1221,7 @@ impl Engine {
                 local.clone()
             } else {
                 let global_template = self
-                    .select_template(&global_refs, total)
+                    .select_template(&global_refs, total)?
                     .expect("global templates non-empty");
                 let global_pattern =
                     self.resolved.profile.instance(global_template).pattern();
