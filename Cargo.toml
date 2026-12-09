@@ -1,3 +1,7 @@
+[workspace]
+members = ["bindings/ruby", "bindings/python"]
+resolver = "2"
+
 [package]
 name = "kaleidl"
 version = "0.1.2"

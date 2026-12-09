@@ -1,0 +1,11 @@
+# magnus/rb-sys extensions leave libruby symbols undefined in the
+# extension cdylib — Ruby supplies them when it loads the library.
+# cargo only applies rb-sys's `rustc-link-arg` to its own package, so
+# dependent crates must set the macOS linker flag themselves for a
+# plain `cargo build` to link the cdylib. (Gem builds go through the
+# rb-sys compile task, which passes the same flag from rbconfig.)
+[target.aarch64-apple-darwin]
+rustflags = ["-C", "link-arg=-Wl,-undefined,dynamic_lookup"]
+
+[target.x86_64-apple-darwin]
+rustflags = ["-C", "link-arg=-Wl,-undefined,dynamic_lookup"]
