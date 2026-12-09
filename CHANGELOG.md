@@ -3,6 +3,34 @@
 All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.3] - 2026-12-09
+
+### Added
+
+- The deep API surface: `Result` and `Label` expose their fields
+  (assignment value, hierarchical reference, sequence spot checks),
+  profile lookups resolve labellers/templates/sequences/contexts by
+  name, and `Element` gained child construction and depth-first
+  iteration over the labeled tree (PR #9).
+- The magnus Ruby extension (`Kaleidl::Native` in the `kaleidl-ruby`
+  gem) and the PyO3 Python module (`kaleidl_python`): both native
+  runtimes link the same engine crate and pass the same conformance
+  vectors (PR #10). The Python native distribution ships as
+  `kaleidl-native` (PR #11).
+- New conformance sets from testsuite v0.1.1 wired into the golden
+  parity suite: the sequence zoo coverage profile
+  (`sequence_zoo_label_style.yaml` over `zoo-tree.json`), the GB/T
+  1.1—2020 profile (`gb_2020_label_style.yaml` over `gb-tree.json` and
+  `gb-terms-tree.json`), and the JIS Z 8301:2019 profile
+  (`jis_2019_label_style.yaml` over `jis-tree.json`).
+
+### Changed
+
+- The vendored vectors and the CI pin now come from
+  [kaleidl/kaleidl-testsuite](https://github.com/kaleidl/kaleidl-testsuite)
+  at v0.1.1 (engine-verified against kaleidl/kaleidl @ 49bfcd4);
+  `TESTSUITE_REF` re-pinned to match.
+
 ## [0.1.2] - 2026-11-30
 
 ### Added

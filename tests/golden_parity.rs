@@ -81,6 +81,30 @@ const SEQUENCES: VectorSet = VectorSet {
     expected: "sequences-tree-labels.json",
     labels: None,
 };
+const ZOO: VectorSet = VectorSet {
+    profile: "sequence_zoo_label_style.yaml",
+    document: "zoo-tree.json",
+    expected: "zoo-tree-labels.json",
+    labels: None,
+};
+const GB: VectorSet = VectorSet {
+    profile: "gb_2020_label_style.yaml",
+    document: "gb-tree.json",
+    expected: "gb-tree-labels.json",
+    labels: None,
+};
+const GB_TERMS: VectorSet = VectorSet {
+    profile: "gb_2020_label_style.yaml",
+    document: "gb-terms-tree.json",
+    expected: "gb-terms-tree-labels.json",
+    labels: None,
+};
+const JIS: VectorSet = VectorSet {
+    profile: "jis_2019_label_style.yaml",
+    document: "jis-tree.json",
+    expected: "jis-tree-labels.json",
+    labels: None,
+};
 
 fn vectors_dir() -> String {
     format!("{}/vectors", env!("CARGO_MANIFEST_DIR"))
@@ -177,6 +201,26 @@ fn mn112a_fr_matches_reference() {
 #[test]
 fn sequences_matches_reference() {
     assert_set(&SEQUENCES);
+}
+
+#[test]
+fn zoo_matches_reference() {
+    assert_set(&ZOO);
+}
+
+#[test]
+fn gb_matches_reference() {
+    assert_set(&GB);
+}
+
+#[test]
+fn gb_terms_matches_reference() {
+    assert_set(&GB_TERMS);
+}
+
+#[test]
+fn jis_matches_reference() {
+    assert_set(&JIS);
 }
 
 #[test]
