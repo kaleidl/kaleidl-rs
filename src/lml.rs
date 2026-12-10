@@ -195,9 +195,30 @@ pub fn profile_from_lml_tree(tree: &Value) -> Result<Profile, LmlError> {
     Ok(Profile { instances })
 }
 
+/// Normalize profile-source line endings once at the input: CRLF
+/// (Windows) and lone CR (classic Mac) both become LF, so a CRLF
+/// profile parses identically to its LF twin and no `\r` survives
+/// into any mapped value. The sealed artifact bytes are untouched —
+/// normalization applies to profile text, not the grammar.
+fn normalize_line_endings(source: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    let mut chars = source.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\r' {
+            if chars.peek() == Some(&'\n') {
+                chars.next();
+            }
+            out.push('\n');
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
 /// Parse LML source (the textual MN 112 realization) into a Profile.
 pub fn load_lml(source: &str) -> Result<Profile, LmlError> {
-    let tree = lml_artifact().parse_shape("main", source)?;
+    let tree = lml_artifact().parse_shape("main", &normalize_line_endings(source))?;
     profile_from_lml_tree(&tree)
 }
 
