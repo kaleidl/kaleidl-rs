@@ -3,6 +3,14 @@
 All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.10] - 2026-12-10
+
+### Added
+
+- The conformance tools as bins: `gen_vectors`, `check_realization`
+  and `coverage` — the core is the fleet's conformance implementation,
+  and the testsuite's expected maps regenerate from these bins.
+
 ## [0.1.9] - 2026-12-10
 
 ### Changed
