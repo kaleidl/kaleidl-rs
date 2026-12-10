@@ -3,6 +3,13 @@
 All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.9] - 2026-12-10
+
+### Changed
+
+- Version aligned to the fleet-wide 0.1.9 line (no functional change
+  since 0.1.3 beyond what is already listed below).
+
 ## [0.1.3] - 2026-12-09
 
 ### Added
