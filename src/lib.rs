@@ -248,6 +248,15 @@ pub struct Element {
     /// The element's prose definition (the gem's `definition`
     /// attribute), when the host supplies one.
     pub definition: Option<String>,
+    /// An explicit number the host sets on the element (an author's
+    /// `number="3bis"` or `number="0"`). When present the engine uses
+    /// it verbatim as the element's sequence value instead of the next
+    /// value of its sequence and chains it into the descendants'
+    /// hierarchical labels. An all-digit number also moves the
+    /// counter, so the next sibling follows on from it ("0" then 1,
+    /// "10" then 11); any other ("3bis") leaves the counter alone. No
+    /// other counter changes.
+    pub number: Option<String>,
     pub children: Vec<Element>,
 }
 
@@ -1132,7 +1141,7 @@ struct Entry {
     labeller_id: Option<String>,
     carrier_object_id: usize,
     carrier_entry: Option<usize>,
-    position: usize,
+    position: Option<usize>,
     raw_value: Option<String>,
     parent_hier: Option<String>,
     hierarchical: Option<String>,
@@ -1184,7 +1193,12 @@ pub struct Engine {
     resolved: Resolver,
     labels_input: HashMap<String, String>,
     plan: Vec<Entry>,
+    /// The last position taken per counter key (an all-digit explicit
+    /// number moves it, so the next sibling follows on from it).
     totals: HashMap<(usize, String, String), usize>,
+    /// Elements labeled per counter key, explicit numbers included:
+    /// what the template conditions count.
+    counts: HashMap<(usize, String, String), usize>,
     result: Result,
     pub labels: HashMap<String, Label>,
 }
@@ -1199,6 +1213,7 @@ impl Engine {
             labels_input: labels,
             plan: Vec::new(),
             totals: HashMap::new(),
+            counts: HashMap::new(),
             result: Result::new(),
             labels: HashMap::new(),
         })
@@ -1214,6 +1229,7 @@ impl Engine {
     pub fn label(&mut self, tree: &Element) -> std::result::Result<&mut Self, Error> {
         self.plan = Vec::new();
         self.totals = HashMap::new();
+        self.counts = HashMap::new();
         self.result = Result::new();
         self.labels = HashMap::new();
         let mut ancestors: Vec<Frame> = Vec::new();
@@ -1305,12 +1321,25 @@ impl Engine {
             .prop_str("id")
             .map(str::to_string);
         let sequence_ref = self.resolved.labeller(labeller_index).ref_("sequence");
-        let position = self.increment_counter(
-            carrier_object_id,
-            &labeller_name,
-            parent_hier.as_deref(),
-        );
-        let raw_value = self.sequence_raw(&sequence_ref, position)?;
+        let (position, raw_value) = match &element.number {
+            Some(number) => {
+                self.take_explicit(
+                    carrier_object_id,
+                    &labeller_name,
+                    parent_hier.as_deref(),
+                    number,
+                );
+                (None, Some(number.clone()))
+            }
+            None => {
+                let position = self.increment_counter(
+                    carrier_object_id,
+                    &labeller_name,
+                    parent_hier.as_deref(),
+                );
+                (Some(position), self.sequence_raw(&sequence_ref, position)?)
+            }
+        };
         let hierarchical = join_hierarchical(&parent_hier, &raw_value);
         let entry = Entry {
             element_addr,
@@ -1381,20 +1410,50 @@ impl Engine {
         Ok(None)
     }
 
+    fn counter_key(
+        carrier_object_id: usize,
+        labeller_name: &str,
+        parent_hier: Option<&str>,
+    ) -> (usize, String, String) {
+        (
+            carrier_object_id,
+            labeller_name.to_string(),
+            parent_hier.unwrap_or("").to_string(),
+        )
+    }
+
     fn increment_counter(
         &mut self,
         carrier_object_id: usize,
         labeller_name: &str,
         parent_hier: Option<&str>,
     ) -> usize {
-        let key = (
-            carrier_object_id,
-            labeller_name.to_string(),
-            parent_hier.unwrap_or("").to_string(),
-        );
+        let key = Self::counter_key(carrier_object_id, labeller_name, parent_hier);
+        *self.counts.entry(key.clone()).or_insert(0) += 1;
         let n = self.totals.get(&key).copied().unwrap_or(0) + 1;
         self.totals.insert(key, n);
         n
+    }
+
+    /// An element with an explicit number takes no sequence position. An
+    /// all-digit number ("0", "5") becomes the counter's position, so
+    /// the next sibling follows on from it, as an author numbering by
+    /// hand expects; any other number ("3bis", "A.1") leaves the
+    /// counter where it was.
+    fn take_explicit(
+        &mut self,
+        carrier_object_id: usize,
+        labeller_name: &str,
+        parent_hier: Option<&str>,
+        number: &str,
+    ) {
+        let key = Self::counter_key(carrier_object_id, labeller_name, parent_hier);
+        *self.counts.entry(key.clone()).or_insert(0) += 1;
+        if !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) {
+            if let Ok(position) = number.parse::<usize>() {
+                self.totals.insert(key, position);
+            }
+        }
     }
 
     fn sequence_raw(
@@ -1468,7 +1527,7 @@ impl Engine {
                 labeller_name.clone(),
                 parent_hier.clone().unwrap_or_default(),
             );
-            let total = self.totals.get(&key).copied().unwrap_or(1);
+            let total = self.counts.get(&key).copied().unwrap_or(1);
             let labeller = self.resolved.labeller(labeller_index);
             let template_refs = labeller.refs("template");
             let Some(local_template) = self.select_template(&template_refs, total)?
@@ -1514,7 +1573,7 @@ impl Engine {
                 reference: global.clone(),
                 hierarchical: entry.hierarchical.clone(),
                 sequence_value: entry.raw_value.clone(),
-                position: Some(entry.position),
+                position: entry.position,
                 labeller_id: entry.labeller_id.clone(),
             };
             self.result
@@ -1527,7 +1586,7 @@ impl Engine {
                         reference: global,
                         hierarchical: entry.hierarchical.clone(),
                         sequence_value: entry.raw_value.clone(),
-                        position: Some(entry.position),
+                        position: entry.position,
                         labeller_id: entry.labeller_id.clone(),
                     },
                 );

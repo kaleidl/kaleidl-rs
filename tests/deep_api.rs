@@ -17,6 +17,7 @@ fn parse_element(value: &serde_json::Value) -> Element {
         id: value["id"].as_str().unwrap_or("").to_string(),
         context: value["context"].as_str().map(str::to_string),
         definition: value["definition"].as_str().map(str::to_string),
+        number: value["number"].as_str().map(str::to_string),
         children: value["children"]
             .as_array()
             .map(|a| a.iter().map(parse_element).collect())
@@ -299,6 +300,7 @@ fn a_manual_result_records_labels_by_identity_and_omits_idless_elements() {
         id: "c1".into(),
         context: None,
         definition: None,
+        number: None,
         children: Vec::new(),
     };
     result.add(
@@ -324,6 +326,7 @@ fn a_manual_result_records_labels_by_identity_and_omits_idless_elements() {
         id: String::new(),
         context: None,
         definition: None,
+        number: None,
         children: Vec::new(),
     };
     result.add(
@@ -349,6 +352,7 @@ fn elements_add_children_and_iterate_depth_first() {
         id: id.into(),
         context: None,
         definition: None,
+        number: None,
         children: Vec::new(),
     };
     let mut root = Element {
@@ -356,6 +360,7 @@ fn elements_add_children_and_iterate_depth_first() {
         id: "doc".into(),
         context: None,
         definition: Some("the document".into()),
+        number: None,
         children: Vec::new(),
     };
     let mut clause = element("c1");

@@ -3,6 +3,18 @@
 All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- `Element::number`: an explicit number the host sets on an element
+  (an author's `number="3bis"` or `number="0"`). The engine uses it
+  verbatim as the sequence value and chains it into the descendants'
+  hierarchical labels. An all-digit number also moves that element's
+  counter, so the next sibling follows on from it ("0" then 1, "10"
+  then 11); any other value leaves the counter alone. No other counter
+  changes, and template conditions count the element.
+
 ## [0.1.10] - 2026-12-10
 
 ### Added
