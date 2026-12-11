@@ -3,7 +3,7 @@
 All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.1.11] - 2026-12-11
 
 ### Added
 
@@ -13,7 +13,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   hierarchical labels. An all-digit number also moves that element's
   counter, so the next sibling follows on from it ("0" then 1, "10"
   then 11); any other value leaves the counter alone. No other counter
-  changes, and template conditions count the element.
+  changes, and template conditions count the element (#19).
+- CRLF normalization of profile input: `.lml` profiles with Windows
+  line endings parse the same as their LF form (#20).
+
+### Changed
+
+- Version aligned to the fleet line.
+- The vendored vectors and the CI pin now come from
+  [kaleidl/kaleidl-testsuite](https://github.com/kaleidl/kaleidl-testsuite)
+  at v0.1.2 (engine-verified against kaleidl/kaleidl-rs @ b1fb5d8),
+  adding the explicit-number set.
 
 ## [0.1.10] - 2026-12-10
 
