@@ -32,8 +32,12 @@ struct ExpectedEntry {
 }
 
 fn assert_lml_vector(document: &str, expected: &str) {
+    assert_lml_vector_for("iso_iec_label_style.lml", document, expected)
+}
+
+fn assert_lml_vector_for(profile_file: &str, document: &str, expected: &str) {
     let vectors = vectors_dir();
-    let profile = load_lml_file(&format!("{vectors}/profiles/iso_iec_label_style.lml"))
+    let profile = load_lml_file(&format!("{vectors}/profiles/{profile_file}"))
         .expect("the LML profile must load");
     let doc: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(format!("{vectors}/documents/{document}")).expect("document"),
@@ -75,6 +79,18 @@ fn the_lml_profile_reproduces_the_conditional_template_vector_exactly() {
     assert_lml_vector(
         "directives-rules-tree.json",
         "directives-rules-tree-labels.json",
+    );
+}
+
+#[test]
+fn the_amended_numerals_lml_profile_reproduces_the_yaml_vector_exactly() {
+    // The amended-numerals profile is the SSOT of its vector set; its
+    // YAML realization passes the same expected map in the golden parity
+    // suite, so the two realizations agree on the labels too.
+    assert_lml_vector_for(
+        "numerals_2_label_style.lml",
+        "numerals-2-tree.json",
+        "numerals-2-tree-labels.json",
     );
 }
 
