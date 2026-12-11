@@ -1,78 +1,75 @@
-# kaleidl-rs
+# kaleidl (Rust)
 
-MN 112 labeling engine — Rust port of the Ruby
-[kaleidl](https://github.com/kaleidl/kaleidl) reference.
+Kaleidl computes every clause, annex, figure, table, note and list label
+of your document from one declarative profile: describe once how your
+document family counts, walk your content tree through the engine, and
+read back every label and cross-reference string. The same profile gives
+the same labels in Ruby, Python, Rust and TypeScript.
 
-Conformance contract: [kaleidl/kaleidl-testsuite](https://github.com/kaleidl/kaleidl-testsuite)
-(vendored under `vectors/`). The golden-tree parity test
-(`tests/golden_parity.rs`) is the acceptance target: the engine must
-reproduce the reference label map exactly.
+This crate is the core engine — small, fast, and the reference the other
+runtimes are checked against. It implements MN 112, the published
+specification for document labeling (LADL).
 
-## Status
+## Installation
 
-Golden parity GREEN across the full testsuite — `cargo test` reproduces
-the reference label maps exactly for every vector set (golden tree,
-multi-annex restart, list levels, vocabulary runs, the MN 112-A worked
-profile, and the sequence-model set). The engine mirrors
-`Ladl::Runtime::Engine` faithfully: association-chain resolution,
-carrier-scoped counters restarted per hierarchical scope, labeller
-parent chain with element-type fallback, conditional template
-selection, `{key}` vocabulary tokens with the English default
-fallback plus host i18n tables, and the full sequence model
-(profile-declared NumericSequence instances with initial value,
-increment, cycle length and base sequences; CharacterSequence
-expansion rules; the builtin registry incl. arabic-indic, East-Asian,
-Cyrillic, Greek and Hebrew sequences).
+```sh
+cargo add kaleidl
+```
 
-## Bindings
+## Usage
 
-This repo is the core crate only. The language runtimes live in their
-own repos — [kaleidl/kaleidl-ruby](https://github.com/kaleidl/kaleidl-ruby)
-([magnus](https://crates.io/crates/magnus)) and
-[kaleidl/kaleidl-py](https://github.com/kaleidl/kaleidl-py)
-([PyO3](https://crates.io/crates/pyo3)) — both thin FFI shells over
-this core.
+```rust
+use std::collections::HashMap;
 
-## Conformance tools
+use kaleidl::{load_profile, Engine, Element};
 
-Per the owner directive (2026-12-10), this crate is the fleet's
-conformance implementation: the Ruby reference's generation flow is
-superseded, and the expected label maps regenerate from the bins below
-(the testsuite's `tools/*.rb` scripts are legacy). Each bin mirrors its
-Ruby original's CLI exactly; the vendored `vectors/` maps are the byte
-oracle — all 13 vector sets regenerate byte-identically.
+fn element(etype: &str, id: &str, context: &str) -> Element {
+    Element {
+        etype: etype.into(),
+        id: id.into(),
+        context: Some(context.into()),
+        definition: None,
+        children: Vec::new(),
+    }
+}
 
-- `gen_vectors` — runs the engine over a vector document and writes
-  the expected labels map (`{ "<id>": { "assignment", "reference" } }`,
-  `JSON.pretty_generate` byte format).
+fn main() {
+    // A profile says how your documents count (see the guide and the
+    // examples).
+    let profile = load_profile("iso_iec_label_style.yaml").unwrap();
 
-  ```
-  cargo run --bin gen_vectors -- vectors/profiles/iso_iec_label_style.yaml \
-      vectors/documents/golden-tree.json /tmp/golden-out.json
-  # optional host i18n vocabulary:
-  cargo run --bin gen_vectors -- vectors/profiles/vocab-label-style.yaml \
-      vectors/documents/vocab-tree.json /tmp/vocab-fr.json \
-      vectors/documents/labels-fr.json
-  ```
+    // An element carrying a `context` declares where a labeling scope
+    // starts; descendants inherit the nearest one.
+    let mut scope = element("clause", "scope", "ClauseContext");
+    scope.add_child(element("subclause", "general", "ClauseContext"));
+    let mut doc = element("document", "doc", "DocumentContext");
+    doc.add_child(scope);
 
-- `check_realization` — loads the LML and YAML realizations of a
-  profile and deep-compares the derived instance data (projected the
-  way the gem models normalize: single-ref collections and model
-  defaults). Prints `EQUIVALENT` (exit 0) or the differing keys plus
-  `NOT EQUIVALENT` (exit 1).
+    let mut engine = Engine::new(profile, HashMap::new()).unwrap();
+    engine.label(&doc).unwrap();
 
-  ```
-  cargo run --bin check_realization -- \
-      vectors/profiles/iso_iec_label_style.lml \
-      vectors/profiles/iso_iec_label_style.yaml
-  ```
+    let labels = engine.result().labels_by_element_id();
+    println!("{}", labels["scope"].value);     // => 1
+    println!("{}", labels["scope"].reference); // => Clause 1
+    println!("{}", labels["general"].value);   // => 1.1
+}
+```
 
-- `coverage` — walks a directory of vector documents the way the
-  engine resolves labellers and reports the declared labellers and
-  profile-declared sequences never exercised (`UNUSED` lines).
+`value` is the label on the element; `reference` is how other elements
+cite it. Nested sections chain through their parents (`1.1`, `A.1.2`, …).
+The repository also carries the tools that generate and check the shared
+worked documents: `gen_vectors`, `check_realization`, `coverage`.
 
-  ```
-  cargo run --bin coverage -- vectors/profiles/gb_2020_label_style.yaml \
-      <documents-dir>
-  ```
+The same worked documents are run against every runtime on every change —
+the labels are identical across platforms.
 
+## Links
+
+- [Playground](https://www.kaleidl.org/playground) — try a profile in the browser
+- [Guide](https://www.kaleidl.org/guide) — write your first profile
+- [Examples](https://github.com/kaleidl/kaleidl-testsuite) — shared profiles and worked documents
+- The other runtimes: [kaleidl-ruby](https://github.com/kaleidl/kaleidl-ruby), [kaleidl-py](https://github.com/kaleidl/kaleidl-py), [kaleidl-ts](https://github.com/kaleidl/kaleidl-ts)
+
+## License
+
+MIT.
