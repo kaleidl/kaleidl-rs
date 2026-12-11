@@ -3,6 +3,24 @@
 All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.12] - 2026-12-12
+
+### Added
+
+- The fourteen amended built-in sequences, covering the MN 112
+  amendments (metanorma/docs#16, metanorma/docs#17): the enclosed
+  numerals (`circled`, `parenthesized`, `cjk_circled`), the positional
+  numeral systems (`thai`, `devanagari`, `bengali`, `khmer`, `lao`,
+  `myanmar`, `extended_arabic`), the additive letter-numeral traditions
+  (`armenian`, `georgian`, `ethiopic`) and the alteration-resistant
+  Chinese `chinese_ledger` numerals. Each is reachable both by its
+  sequence name and by its MN 112 `...NumericSequence` class name, and
+  falls back to a decimal rendering past its traditional range (#25).
+- The numerals-2 vector set (`numerals_2_label_style` over
+  `numerals-2-tree.json`), pinned from
+  [kaleidl/kaleidl-testsuite](https://github.com/kaleidl/kaleidl-testsuite)
+  at v0.1.3.
+
 ## [0.1.11] - 2026-12-11
 
 ### Added
