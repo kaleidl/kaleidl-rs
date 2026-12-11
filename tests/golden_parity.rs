@@ -112,6 +112,12 @@ const EXPLICIT_NUMBER: VectorSet = VectorSet {
     expected: "explicit-number-tree-labels.json",
     labels: None,
 };
+const NUMERALS_2: VectorSet = VectorSet {
+    profile: "numerals_2_label_style.yaml",
+    document: "numerals-2-tree.json",
+    expected: "numerals-2-tree-labels.json",
+    labels: None,
+};
 
 fn vectors_dir() -> String {
     format!("{}/vectors", env!("CARGO_MANIFEST_DIR"))
@@ -233,6 +239,11 @@ fn jis_matches_reference() {
 #[test]
 fn explicit_number_tree_matches_reference() {
     assert_set(&EXPLICIT_NUMBER);
+}
+
+#[test]
+fn amended_numerals_tree_matches_reference() {
+    assert_set(&NUMERALS_2);
 }
 
 #[test]
