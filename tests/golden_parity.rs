@@ -106,6 +106,12 @@ const JIS: VectorSet = VectorSet {
     expected: "jis-tree-labels.json",
     labels: None,
 };
+const EXPLICIT_NUMBER: VectorSet = VectorSet {
+    profile: "iso_iec_label_style.yaml",
+    document: "explicit-number-tree.json",
+    expected: "explicit-number-tree-labels.json",
+    labels: None,
+};
 
 fn vectors_dir() -> String {
     format!("{}/vectors", env!("CARGO_MANIFEST_DIR"))
@@ -222,6 +228,11 @@ fn gb_terms_matches_reference() {
 #[test]
 fn jis_matches_reference() {
     assert_set(&JIS);
+}
+
+#[test]
+fn explicit_number_tree_matches_reference() {
+    assert_set(&EXPLICIT_NUMBER);
 }
 
 #[test]
