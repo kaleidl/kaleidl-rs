@@ -605,7 +605,7 @@ fn resolve_message_depth(
                         let name = name.trim();
                         match vars.iter().find(|(k, _)| *k == name) {
                             Some((_, v)) => out.push_str(v),
-                            None => out.push_str(&format!("{{{}}}", name)),
+                            None => out.push_str(&format!("{{${}}}", name)),
                         }
                     } else {
                         let ref_value = b
