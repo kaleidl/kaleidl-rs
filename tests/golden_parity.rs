@@ -118,6 +118,12 @@ const NUMERALS_2: VectorSet = VectorSet {
     expected: "numerals-2-tree-labels.json",
     labels: None,
 };
+const LEDGER_FINANCIAL: VectorSet = VectorSet {
+    profile: "chinese_ledger_financial_label_style.yaml",
+    document: "ledger-financial-tree.json",
+    expected: "ledger-financial-tree-labels.json",
+    labels: None,
+};
 
 fn vectors_dir() -> String {
     format!("{}/vectors", env!("CARGO_MANIFEST_DIR"))
@@ -244,6 +250,11 @@ fn explicit_number_tree_matches_reference() {
 #[test]
 fn amended_numerals_tree_matches_reference() {
     assert_set(&NUMERALS_2);
+}
+
+#[test]
+fn ledger_financial_tree_matches_reference() {
+    assert_set(&LEDGER_FINANCIAL);
 }
 
 #[test]
