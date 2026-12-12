@@ -90,7 +90,7 @@ fn span_value<'a>(node: &'a Value, key: &str) -> Result<&'a str, LmlError> {
 /// The items of a repetition site (`block`, `array`, the instance
 /// spine). The parslet shape law flattens a single iteration to the
 /// bare node, an empty repetition to null — normalize to a list.
-fn items<'a>(node: Option<&'a Value>) -> Vec<&'a Value> {
+fn items(node: Option<&Value>) -> Vec<&Value> {
     match node {
         Some(Value::Array(items)) => items.iter().collect(),
         Some(Value::Object(_)) => vec![node.expect("object arm")],
