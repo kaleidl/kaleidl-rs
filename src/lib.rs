@@ -827,18 +827,35 @@ const HEBREW: [&str; 22] = [
     "ס", "ע", "פ", "צ", "ק", "ר", "ש", "ת",
 ];
 
-/// One East-Asian compound-numeral grammar: the digit table and the
-/// three magnitude markers. The Chinese, Japanese and Korean systems and
-/// the amendment's Chinese ledger variant all compound identically —
-/// they differ only in this table.
+/// One East-Asian compound-numeral grammar: the digit table, the three
+/// magnitude markers inside a four-digit group and the markers of the
+/// groups beyond it. The Chinese, Japanese and Korean systems and the
+/// amendment's two Chinese ledger conventions all compound alike — they
+/// differ only in this table.
 struct CjkGrammar {
     units: [&'static str; 10],
     ten: &'static str,
     hundred: &'static str,
     thousand: &'static str,
+    /// The 10^4 group markers, least significant first — 万, 亿. Above the
+    /// last of them the grammar repeats it, as the additive traditions
+    /// repeat their largest letter above their tables.
+    groups: [&'static str; 2],
+    /// The financial-instrument rule: the tens position always carries its
+    /// unit, so 10 reads 壹拾 and 110 壹佰壹拾, where the common numerals
+    /// drop a lone unit before the tens marker (十, 一百十).
+    mandatory_unit_on_tens: bool,
+    /// An empty position inside a compound reads 零 — 105 = 壹佰零伍 —
+    /// where the common numerals leave it unmarked (一百五).
+    zero_on_empty_position: bool,
 }
 
-const CJK: [(&str, CjkGrammar); 4] = [
+/// The alteration-resistant "ledger" digits (壹, 贰, 叁 …), shared by the
+/// two ledger conventions; the common numerals spell the same values
+/// 一, 二, 三 ….
+const LEDGER_UNITS: [&str; 10] = ["零", "壹", "贰", "叁", "肆", "伍", "陆", "柒", "捌", "玖"];
+
+const CJK: [(&str, CjkGrammar); 5] = [
     (
         "chinese",
         CjkGrammar {
@@ -846,6 +863,9 @@ const CJK: [(&str, CjkGrammar); 4] = [
             ten: "十",
             hundred: "百",
             thousand: "千",
+            groups: ["万", "亿"],
+            mandatory_unit_on_tens: false,
+            zero_on_empty_position: false,
         },
     ),
     (
@@ -855,6 +875,9 @@ const CJK: [(&str, CjkGrammar); 4] = [
             ten: "十",
             hundred: "百",
             thousand: "千",
+            groups: ["万", "億"],
+            mandatory_unit_on_tens: false,
+            zero_on_empty_position: false,
         },
     ),
     (
@@ -864,18 +887,45 @@ const CJK: [(&str, CjkGrammar); 4] = [
             ten: "십",
             hundred: "백",
             thousand: "천",
+            groups: ["만", "억"],
+            mandatory_unit_on_tens: false,
+            zero_on_empty_position: false,
         },
     ),
     // The alteration-resistant "ledger" numerals (壹, 贰, 叁...) over the
     // same grammar, with the ledger markers 拾, 佰, 仟 (MN 112
     // "Ledger numerals": compounds follow the Chinese numeral grammar).
+    // This is the counter form: the tens position drops its lone unit, so
+    // 10 reads 拾 and 11 拾壹, as CLDR's zh `%spellout-cardinal-financial`
+    // rules it (`10: 拾[>>]`).
     (
         "chinese_ledger",
         CjkGrammar {
-            units: ["零", "壹", "贰", "叁", "肆", "伍", "陆", "柒", "捌", "玖"],
+            units: LEDGER_UNITS,
             ten: "拾",
             hundred: "佰",
             thousand: "仟",
+            groups: ["万", "亿"],
+            mandatory_unit_on_tens: false,
+            zero_on_empty_position: false,
+        },
+    ),
+    // The financial-instrument form of the same numerals: the tens
+    // position carries its unit — 10 壹拾, 11 壹拾壹, 110 壹佰壹拾 — and an
+    // empty position reads 零 (105 壹佰零伍), the composition CLDR's zh
+    // `%spellout-cardinal` gives the common numerals. The hundreds and
+    // thousands never drop their unit, so they take no extra one (100
+    // 壹佰, 1000 壹仟).
+    (
+        "chinese_ledger_financial",
+        CjkGrammar {
+            units: LEDGER_UNITS,
+            ten: "拾",
+            hundred: "佰",
+            thousand: "仟",
+            groups: ["万", "亿"],
+            mandatory_unit_on_tens: true,
+            zero_on_empty_position: true,
         },
     ),
 ];
@@ -908,27 +958,68 @@ fn compound(units: &[&str; 10], count: usize, marker: &str, drop_single_unit: bo
     format!("{}{}", prefix, marker)
 }
 
+/// The number as four-digit groups, most significant first — 12,345,678
+/// reads as the groups 1234 and 5678 — the unit the CJK grammars compose.
+fn cjk_groups(number: usize) -> Vec<usize> {
+    let mut groups = Vec::new();
+    let mut rest = number;
+    while rest > 0 {
+        groups.insert(0, rest % 10_000);
+        rest /= 10_000;
+    }
+    groups
+}
+
+/// The marker of the group `index` places above the units: none for the
+/// units group, then 万, 亿, and the last marker repeated beyond them.
+fn cjk_group_marker(grammar: &CjkGrammar, index: usize) -> &'static str {
+    if index == 0 {
+        ""
+    } else {
+        grammar.groups[(index - 1).min(grammar.groups.len() - 1)]
+    }
+}
+
 fn east_asian(fmt: &str, number: usize) -> String {
     let grammar = cjk_grammar(fmt).expect("known cjk grammar");
     let units = &grammar.units;
-    let thousands = number / 1000;
-    let rest_thousands = number % 1000;
-    let hundreds = rest_thousands / 100;
-    let rest_hundreds = rest_thousands % 100;
-    let tens = rest_hundreds / 10;
-    let ones = rest_hundreds % 10;
+    let markers = [grammar.thousand, grammar.hundred, grammar.ten];
+    let groups = cjk_groups(number);
     let mut out = String::new();
-    if thousands > 0 {
-        out.push_str(&compound(units, thousands, grammar.thousand, false));
-    }
-    if hundreds > 0 {
-        out.push_str(&compound(units, hundreds, grammar.hundred, false));
-    }
-    if tens > 0 {
-        out.push_str(&compound(units, tens, grammar.ten, true));
-    }
-    if ones > 0 {
-        out.push_str(units[ones]);
+    // An empty position passed inside the compound: the financial ledger
+    // form marks it 零 before the next digit, the common numerals do not.
+    let mut empty_position = false;
+    for (index, &group) in groups.iter().enumerate() {
+        // An entire group left empty is skipped — 壹亿, not 壹亿万.
+        if group == 0 {
+            continue;
+        }
+        let group_digits = [group / 1000, group / 100 % 10, group / 10 % 10, group % 10];
+        for (position, &digit) in group_digits.iter().enumerate() {
+            if digit == 0 {
+                if !out.is_empty() {
+                    empty_position = true;
+                }
+                continue;
+            }
+            if empty_position && grammar.zero_on_empty_position {
+                out.push_str(units[0]);
+            }
+            empty_position = false;
+            if position < 3 {
+                // The hundreds and thousands always carry their unit; the
+                // tens position drops a lone one in the common numerals.
+                out.push_str(&compound(
+                    units,
+                    digit,
+                    markers[position],
+                    position == 2 && !grammar.mandatory_unit_on_tens,
+                ));
+            } else {
+                out.push_str(units[digit]);
+            }
+        }
+        out.push_str(cjk_group_marker(grammar, groups.len() - index - 1));
     }
     out
 }
@@ -1049,7 +1140,9 @@ pub fn format_number(fmt: &str, number: usize) -> std::result::Result<String, Er
         "armenian" => Ok(additive(number, &ARMENIAN)),
         "georgian" => Ok(additive(number, &GEORGIAN)),
         "ethiopic" => Ok(ethiopic(number)),
-        "chinese" | "japanese" | "korean" | "chinese_ledger" => Ok(east_asian(fmt, number)),
+        "chinese" | "japanese" | "korean" | "chinese_ledger" | "chinese_ledger_financial" => {
+            Ok(east_asian(fmt, number))
+        }
         other => Err(Error::Other(format!(
             "unknown labeling format: {other:?}"
         ))),
@@ -1073,7 +1166,7 @@ fn char_sequence_spec(characters: Vec<String>) -> (&'static str, serde_json::Val
 // The default sequences required of a LADL-compliant runtime (MN 112
 // "NumericSequence"); built fresh on each lookup.
 /// The builtin default sequence registry lookup (the gem's
-/// Sequences::Registry.lookup): the twenty-nine MN 112 default sequences
+/// Sequences::Registry.lookup): the thirty MN 112 default sequences
 /// by instance name, built fresh on each lookup. Fifteen come from the
 /// published spec; the enclosed, positional, letter-numeral and ledger
 /// families from its sequences amendment.
@@ -1118,8 +1211,10 @@ pub fn builtin_sequence(name: &str) -> Option<Instance> {
         "ArmenianNumericSequence" => numeric_spec("armenian"),
         "GeorgianNumericSequence" => numeric_spec("georgian"),
         "EthiopicNumericSequence" => numeric_spec("ethiopic"),
-        // MN 112 "Ledger numerals".
+        // MN 112 "Ledger numerals": the counter form, then the
+        // financial-instrument form of the same numerals.
         "ChineseLedgerNumericSequence" => numeric_spec("chinese_ledger"),
+        "ChineseLedgerFinancialNumericSequence" => numeric_spec("chinese_ledger_financial"),
         "CyrillicUpperCharacterSequence" => {
             char_sequence_spec(CYRILLIC_UPPER.iter().map(|s| s.to_string()).collect())
         }
