@@ -1429,10 +1429,7 @@ impl Resolver {
         let mut chain = vec![labeller_name.to_string()];
         let mut seen = std::collections::HashSet::from([labeller_name.to_string()]);
         let mut current = labeller_name.to_string();
-        loop {
-            let Some(index) = self.profile.index_of(&current) else {
-                break;
-            };
+        while let Some(index) = self.profile.index_of(&current) {
             let parent = self.profile.instances[index].ref_("parent");
             if parent.is_empty() || !seen.insert(parent.clone()) {
                 break;
@@ -1628,9 +1625,7 @@ impl Engine {
                 .and_then(|f| f.entry)
         };
         let parent = self.find_parent_entry(labeller_index, ancestors)?;
-        let parent_hier = parent
-            .map(|index| self.plan[index].hierarchical.clone())
-            .flatten();
+        let parent_hier = parent.and_then(|index| self.plan[index].hierarchical.clone());
         let labeller_name = self.resolved.labeller(labeller_index).name.clone();
         let labeller_id = self
             .resolved
