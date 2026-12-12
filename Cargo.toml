@@ -1,6 +1,6 @@
 [package]
 name = "kaleidl"
-version = "0.1.12"
+version = "0.1.14"
 edition = "2021"
 license = "MIT"
 description = "MN 112 labeling engine (Rust port of kaleidl)"
