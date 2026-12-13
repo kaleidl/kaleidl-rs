@@ -567,11 +567,112 @@ pub struct Bindings<'l> {
 /// within the catalog at most this deep.
 pub const FLUENT_MAX_DEPTH: usize = 5;
 
+fn find_matching_brace(s: &str, open_idx: usize) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let mut depth = 0usize;
+    let mut i = open_idx;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() && matches!(bytes[i + 1], b'{' | b'}' | b'\\') {
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b'{' {
+            depth += 1;
+        } else if bytes[i] == b'}' {
+            depth -= 1;
+            if depth == 0 {
+                return Some(i);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn resolve_selector(
+    inner: &str,
+    vars: &[(&str, String)],
+    b: &Bindings,
+    depth: usize,
+) -> std::result::Result<String, ResolutionError> {
+    let (lhs, rhs) = inner
+        .split_once("->")
+        .ok_or_else(|| ResolutionError(format!("malformed Fluent selector {:?}", inner)))?;
+    let var_name = lhs
+        .trim()
+        .strip_prefix('$')
+        .ok_or_else(|| ResolutionError(format!("selector target must be a $variable: {:?}", lhs)))?
+        .trim();
+    let key_val = vars
+        .iter()
+        .find(|(k, _)| *k == var_name)
+        .map(|(_, v)| v.as_str())
+        .unwrap_or("");
+
+    let mut variants: Vec<(bool, &str, &str)> = Vec::new();
+    let bytes = rhs.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let is_default = if bytes[i] == b'*' {
+            i += 1;
+            true
+        } else {
+            false
+        };
+        if i >= bytes.len() || bytes[i] != b'[' {
+            return Err(ResolutionError(format!(
+                "expected '[' in Fluent selector variant near {:?}",
+                &rhs[i..]
+            )));
+        }
+        let close_bracket = rhs[i + 1..]
+            .find(']')
+            .map(|rel| i + 1 + rel)
+            .ok_or_else(|| ResolutionError("unclosed '[' in Fluent selector".into()))?;
+        let key = rhs[i + 1..close_bracket].trim();
+        let val_start = close_bracket + 1;
+        let mut j = val_start;
+        let mut brace_depth = 0usize;
+        while j < bytes.len() {
+            if bytes[j] == b'\\' && j + 1 < bytes.len() {
+                j += 2;
+                continue;
+            }
+            if bytes[j] == b'{' {
+                brace_depth += 1;
+            } else if bytes[j] == b'}' {
+                brace_depth = brace_depth.saturating_sub(1);
+            } else if brace_depth == 0
+                && (bytes[j] == b'[' || (bytes[j] == b'*' && j + 1 < bytes.len() && bytes[j + 1] == b'['))
+            {
+                break;
+            }
+            j += 1;
+        }
+        variants.push((is_default, key, rhs[val_start..j].trim()));
+        i = j;
+    }
+
+    let chosen = variants
+        .iter()
+        .find(|(_, k, _)| *k == key_val)
+        .or_else(|| variants.iter().find(|(is_def, _, _)| *is_def))
+        .ok_or_else(|| ResolutionError("Fluent selector has no matching or default variant".into()))?;
+    resolve_message_depth(chosen.2, b, depth + 1)
+}
+
 // Label catalog values are Fluent message patterns (metanorma/
 // fluent-min semantics): `{ $var }` placeables bind from the labeller
-// bindings, `{ message }` references resolve within the catalog
-// (default vocabulary + host labels), depth is bounded, and a missing
-// variable renders as its own literal `{ name }`.
+// bindings, `{ $var -> [key] ... *[other] ... }` selects by exact match,
+// `{ message }` references resolve within the catalog (default
+// vocabulary + host labels), depth is bounded, and a missing variable
+// renders as its own literal `{$name}`.
 fn resolve_message_depth(
     value: &str,
     b: &Bindings,
@@ -597,11 +698,12 @@ fn resolve_message_depth(
             continue;
         }
         if ch == '{' {
-            match value[i..].find('}') {
-                Some(rel) => {
-                    let close = i + rel;
+            match find_matching_brace(value, i) {
+                Some(close) => {
                     let inner = value[i + 1..close].trim();
-                    if let Some(name) = inner.strip_prefix('$') {
+                    if inner.contains("->") {
+                        out.push_str(&resolve_selector(inner, &vars, b, depth)?);
+                    } else if let Some(name) = inner.strip_prefix('$') {
                         let name = name.trim();
                         match vars.iter().find(|(k, _)| *k == name) {
                             Some((_, v)) => out.push_str(v),
@@ -825,6 +927,26 @@ const GREEK_LOWER: [&str; 24] = [
 const HEBREW: [&str; 22] = [
     "א", "ב", "ג", "ד", "ה", "ו", "ז", "ח", "ט", "י", "כ", "ל", "מ", "נ",
     "ס", "ע", "פ", "צ", "ק", "ר", "ש", "ת",
+];
+const KATAKANA_IROHA: [&str; 47] = [
+    "イ", "ロ", "ハ", "ニ", "ホ", "ヘ", "ト", "チ", "リ", "ヌ", "ル", "ヲ",
+    "ワ", "カ", "ヨ", "タ", "レ", "ソ", "ツ", "ネ", "ナ", "ラ", "ム", "ウ",
+    "ヰ", "ノ", "オ", "ク", "ヤ", "マ", "ケ", "フ", "コ", "エ", "テ", "ア",
+    "サ", "キ", "ユ", "メ", "ミ", "シ", "ヱ", "ヒ", "モ", "セ", "ス",
+];
+const KATAKANA: [&str; 46] = [
+    "ア", "イ", "ウ", "エ", "オ", "カ", "キ", "ク", "ケ", "コ", "サ", "シ",
+    "ス", "セ", "ソ", "タ", "チ", "ツ", "テ", "ト", "ナ", "ニ", "ヌ", "ネ",
+    "ノ", "ハ", "ヒ", "フ", "ヘ", "ホ", "マ", "ミ", "ム", "メ", "モ", "ヤ",
+    "ユ", "ヨ", "ラ", "リ", "ル", "レ", "ロ", "ワ", "ヲ", "ン",
+];
+const HANGUL: [&str; 14] = [
+    "가", "나", "다", "라", "마", "바", "사", "아", "자", "차", "카", "타",
+    "파", "하",
+];
+const ARABIC_ABJAD: [&str; 28] = [
+    "أ", "ب", "ج", "د", "ه", "و", "ز", "ح", "ط", "ي", "ك", "ل", "م", "ن",
+    "س", "ع", "ف", "ص", "ق", "ر", "ش", "ت", "ث", "خ", "ذ", "ض", "ظ", "غ",
 ];
 
 /// One East-Asian compound-numeral grammar: the digit table, the three
@@ -1230,6 +1352,23 @@ pub fn builtin_sequence(name: &str) -> Option<Instance> {
         "HebrewNumericSequence" => {
             char_sequence_spec(HEBREW.iter().map(|s| s.to_string()).collect())
         }
+        "KatakanaIrohaCharacterSequence" => {
+            char_sequence_spec(KATAKANA_IROHA.iter().map(|s| s.to_string()).collect())
+        }
+        "KatakanaCharacterSequence" => {
+            char_sequence_spec(KATAKANA.iter().map(|s| s.to_string()).collect())
+        }
+        "HangulCharacterSequence" => {
+            char_sequence_spec(HANGUL.iter().map(|s| s.to_string()).collect())
+        }
+        "ArabicAbjadCharacterSequence" => (
+            "CharacterSequence",
+            serde_json::json!({
+                "characters": ARABIC_ABJAD,
+                "expansion_rule": "prepend_prefix",
+                "char_direction": "rtl",
+            }),
+        ),
         _ => return None,
     };
     Some(Instance {
