@@ -3,6 +3,44 @@
 All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.15] - 2026-12-13
+
+### Changed
+
+- Fluent catalog resolution aligned across the fleet
+  (metanorma/docs#25): an unknown variable renders as its own sigil
+  literal `{$name}` (Fluent's soft fallback, as rhoella's `format_var`
+  renders it) instead of `{name}`; the labeller variables `n`, `pn`,
+  `parent` and `self` stay always-bound — a binding whose labeller
+  value is absent renders empty.
+
+### Fixed
+
+- `cargo clippy --all-targets` is clean under `-D warnings`
+  (needless lifetime, `while_let_loop`, `map_flatten`) (#30).
+
+## [0.1.14] - 2026-12-12
+
+### Added
+
+- `ChineseLedgerFinancialNumericSequence`, the financial-instrument
+  form of the Chinese ledger numerals (metanorma/docs#23): the tens
+  position carries its unit — 10 壹拾, 11 壹拾壹, 110 壹佰壹拾 — and an
+  empty position reads 零 — 105 壹佰零伍, 1010 壹仟零壹拾 — per the
+  accounting rule 壹拾几的"壹"不得省略. The shared `CjkGrammar`
+  composer gained `mandatory_unit_on_tens` and `zero_on_empty_position`
+  and composes over 10^4 groups (万, 亿) (#27).
+- The ledger-financial vector set (`chinese_ledger_financial_label_style`
+  over `ledger-financial-tree.json`), pinned from
+  [kaleidl/kaleidl-testsuite](https://github.com/kaleidl/kaleidl-testsuite)
+  at v0.1.4 and wired into the golden parity suite (#29).
+
+### Fixed
+
+- A panic at ≥ 10000: the 万/亿 group lift indexed past the marker
+  slice on every CJK form; groups above the last marker now repeat it,
+  as the additive traditions repeat their largest letter (#27).
+
 ## [0.1.12] - 2026-12-12
 
 ### Added
