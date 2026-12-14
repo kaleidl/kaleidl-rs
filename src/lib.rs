@@ -17,6 +17,7 @@
 //! depth-first iteration).
 
 pub mod lml;
+pub mod plural;
 
 pub use lml::{
     load_lml, load_lml_file, profile_from_lml_tree, LmlError, LML_ARTIFACT,
@@ -659,9 +660,14 @@ fn resolve_selector(
         i = j;
     }
 
+    let locale = b.labels.get("_locale").map(String::as_str).unwrap_or("en");
+    let category = plural::plural_category(locale, key_val);
     let chosen = variants
         .iter()
         .find(|(_, k, _)| *k == key_val)
+        .or_else(|| {
+            category.and_then(|cat| variants.iter().find(|(_, k, _)| *k == cat))
+        })
         .or_else(|| variants.iter().find(|(is_def, _, _)| *is_def))
         .ok_or_else(|| ResolutionError("Fluent selector has no matching or default variant".into()))?;
     resolve_message_depth(chosen.2, b, depth + 1)
