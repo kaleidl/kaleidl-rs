@@ -23,15 +23,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Clone the rhoella-cldr data package (the CLDR plural tables)
-        run: git clone --depth 1 https://github.com/rhoella/rhoella-cldr.git ../rhoella-cldr
-      - name: Clone the testsuite (kaleidl/kaleidl-testsuite) at $TESTSUITE_REF
-        run: |
-          git clone https://github.com/kaleidl/kaleidl-testsuite.git ../kaleidl-testsuite
-          git -C ../kaleidl-testsuite checkout --detach "$TESTSUITE_REF"
+      - name: Check out the rhoella-cldr data package (the CLDR plural tables)
+        uses: actions/checkout@v7
+        with:
+          repository: rhoella/rhoella-cldr
+          path: rhoella-cldr
+      - name: Check out the testsuite (kaleidl/kaleidl-testsuite at $TESTSUITE_REF)
+        uses: actions/checkout@v7
+        with:
+          repository: kaleidl/kaleidl-testsuite
+          ref: ${{ env.TESTSUITE_REF }}
+          path: kaleidl-testsuite
       - name: Verify the vendored vectors match the testsuite
-        run: diff -r vectors ../kaleidl-testsuite/vectors
+        run: diff -r vectors kaleidl-testsuite/vectors
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test
         env:
-          RHOELLA_CLDR_DATA: ${{ github.workspace }}/../rhoella-cldr/data
+          RHOELLA_CLDR_DATA: ${{ github.workspace }}/rhoella-cldr/data
