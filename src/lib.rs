@@ -621,97 +621,49 @@ fn catalog_messages(
         .collect())
 }
 
-/// The `{ message-id }` references of a pattern, in first-occurrence
-/// order: every brace-delimited, non-`$` inner token, at any nesting
-/// depth — a reference inside an unselected selector variant must
-/// resolve too, because the catalog contract makes an unknown
-/// reference a profile error wherever it sits.
-fn pattern_references(value: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let bytes = value.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'\\' && i + 1 < bytes.len() {
-            i += 2;
-            continue;
-        }
-        if bytes[i] == b'{' {
-            if let Some(close) = find_matching_brace(value, i) {
-                let inner = value[i + 1..close].trim();
-                if !inner.starts_with('$')
-                    && !inner.contains("->")
-                    && !inner.is_empty()
-                    && !out.iter().any(|seen| seen == inner)
-                {
-                    out.push(inner.to_string());
-                }
-                i = close + 1;
-                continue;
-            }
-        }
-        i += 1;
-    }
-    out
-}
-
 /// The catalog contract's profile errors, checked before resolution:
 /// an unknown message reference, and a reference cycle. rhoella renders
-/// both softly (its Fluent-source fallbacks); MN 112 raises them.
+/// both softly (its Fluent-source fallbacks); MN 112 raises them. The
+/// reference sets are rhoella's own (`Message#references`) — the
+/// engine parses, the contract rules.
 fn check_catalog(
     value: &str,
-    labels: &HashMap<String, String>,
+    messages: &HashMap<String, rhoella::Message>,
 ) -> std::result::Result<(), ResolutionError> {
-    let merged = merged_catalog(labels);
+    let source = format!("entry = {}", value.replace('\n', "\n    "));
+    let parsed = rhoella::parse(&source)
+        .map_err(|err| ResolutionError(format!("catalog parse failed: {err}")))?;
+    let entry = parsed
+        .first()
+        .map(|message| message.references.clone())
+        .unwrap_or_default();
     let mut stack: Vec<String> = Vec::new();
-    visit(value, &mut stack, &merged)
+    visit_refs(&entry, messages, &mut stack)
 }
 
-fn visit(
-    value: &str,
+fn visit_refs(
+    references: &[String],
+    messages: &HashMap<String, rhoella::Message>,
     stack: &mut Vec<String>,
-    merged: &HashMap<String, String>,
 ) -> std::result::Result<(), ResolutionError> {
-    for reference in pattern_references(value) {
-        let Some(pattern) = merged.get(&reference) else {
+    for reference in references {
+        let Some(message) = messages.get(reference) else {
             return Err(ResolutionError(format!(
                 "catalog message references unknown message {reference:?}"
             )));
         };
-        if stack.iter().any(|seen| seen == &reference) {
+        if stack.iter().any(|seen| seen == reference) {
             return Err(ResolutionError(format!(
                 "cyclic catalog message reference: {reference}"
             )));
         }
         stack.push(reference.clone());
-        let result = visit(pattern, stack, merged);
+        let result = visit_refs(&message.references, messages, stack);
         stack.pop();
         result?;
     }
     Ok(())
 }
-
-fn find_matching_brace(s: &str, open_idx: usize) -> Option<usize> {
-    let bytes = s.as_bytes();
-    let mut depth = 0usize;
-    let mut i = open_idx;
-    while i < bytes.len() {
-        if bytes[i] == b'\\' && i + 1 < bytes.len() {
-            i += 2;
-            continue;
-        }
-        if bytes[i] == b'{' {
-            depth += 1;
-        } else if bytes[i] == b'}' {
-            depth -= 1;
-            if depth == 0 {
-                return Some(i);
-            }
-        }
-        i += 1;
-    }
-    None
-}
-
 /// Resolve a catalog message (a Fluent pattern: `{ $var }` placeables
 /// bound from the bindings, `{ message }` references resolved within
 /// the catalog — the default vocabulary plus the host labels, with the
@@ -721,12 +673,13 @@ fn find_matching_brace(s: &str, open_idx: usize) -> Option<usize> {
 /// integer value, then the `*` variant; a missing variable renders its
 /// own sigil literal.
 pub fn resolve_message(value: &str, bindings: &Bindings) -> std::result::Result<String, ResolutionError> {
-    check_catalog(value, bindings.labels)?;
     let locale = bindings
         .labels
         .get("_locale")
         .cloned()
         .unwrap_or_else(|| "en".into());
+    let messages = catalog_messages(bindings.labels)?;
+    check_catalog(value, &messages)?;
     let vars: HashMap<String, String> = [
         ("n", bindings.n.clone().unwrap_or_default()),
         ("pn", bindings.pn.clone().unwrap_or_default()),
@@ -736,7 +689,6 @@ pub fn resolve_message(value: &str, bindings: &Bindings) -> std::result::Result<
     .into_iter()
     .map(|(k, v)| (k.to_string(), v))
     .collect();
-    let messages = catalog_messages(bindings.labels)?;
     rhoella::format_with_options(value, &vars, &messages, &locale, false)
         .map_err(|err| ResolutionError(format!("catalog resolution failed: {err}")))
 }
