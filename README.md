@@ -16,6 +16,18 @@ specification for document labeling (LADL).
 cargo add kaleidl
 ```
 
+Label catalog resolution is the rhoella engine (metanorma/fluent-min).
+Fluent selector expressions fall back to the **CLDR cardinal plural
+category** of the catalog's `_locale`; the CLDR tables live in the
+sealed `rhoella-cldr` data package, loaded from the `RHOELLA_CLDR_DATA`
+directory (or `rhoella::cldr_data::set_data_dir`). Without the data a
+selector that needs a category fails loudly — never silently wrong.
+
+```sh
+git clone --depth 1 https://github.com/rhoella/rhoella-cldr.git
+export RHOELLA_CLDR_DATA="$PWD/rhoella-cldr/data"
+```
+
 ## Usage
 
 ```rust
