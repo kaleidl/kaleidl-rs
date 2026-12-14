@@ -124,6 +124,12 @@ const LEDGER_FINANCIAL: VectorSet = VectorSet {
     expected: "ledger-financial-tree-labels.json",
     labels: None,
 };
+const I18N_SOTA: VectorSet = VectorSet {
+    profile: "i18n_sota_label_style.yaml",
+    document: "i18n-sota-tree.json",
+    expected: "i18n-sota-tree-labels.json",
+    labels: Some("i18n-sota-labels.json"),
+};
 
 fn vectors_dir() -> String {
     format!("{}/vectors", env!("CARGO_MANIFEST_DIR"))
@@ -255,6 +261,11 @@ fn amended_numerals_tree_matches_reference() {
 #[test]
 fn ledger_financial_tree_matches_reference() {
     assert_set(&LEDGER_FINANCIAL);
+}
+
+#[test]
+fn i18n_sota_tree_matches_reference() {
+    assert_set(&I18N_SOTA);
 }
 
 #[test]
