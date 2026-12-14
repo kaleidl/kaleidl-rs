@@ -1,11 +1,41 @@
-use kaleidl::{plural::plural_category, resolve_message, Bindings};
+use kaleidl::resolve_message;
 use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::OnceLock;
+
+/// Locates the sealed rhoella-cldr data package (the CLDR plural
+/// tables): the `RHOELLA_CLDR_DATA` variable first, then the fleet
+/// checkout layout.rhoella/rhoella-cldr/data.
+fn cldr_data() -> PathBuf {
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| {
+        if let Ok(env) = std::env::var("RHOELLA_CLDR_DATA") {
+            if !env.is_empty() {
+                return PathBuf::from(env);
+            }
+        }
+        let mut candidate = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        for _ in 0..3 {
+            candidate.pop();
+            let dir = candidate.join("rhoella-cldr").join("data");
+            if dir.join("manifest.json").is_file() {
+                return dir;
+            }
+        }
+        panic!(
+            "the rhoella-cldr data package is required for the CLDR plural tests; \
+             point RHOELLA_CLDR_DATA at its data directory"
+        );
+    })
+    .clone()
+}
 
 fn eval(pattern: &str, locale: &str, n: &str) -> String {
+    rhoella::cldr_data::set_data_dir(Some(cldr_data()));
     let mut labels = HashMap::new();
     labels.insert("_locale".into(), locale.into());
     labels.insert("msg".into(), pattern.into());
-    let b = Bindings {
+    let b = kaleidl::Bindings {
         n: Some(n.into()),
         pn: None,
         parent: None,
@@ -52,12 +82,26 @@ fn exact_match_precedes_plural_category() {
 
 #[test]
 fn english_default_locale_when_omitted() {
+    rhoella::cldr_data::set_data_dir(Some(cldr_data()));
     let mut labels = HashMap::new();
-    labels.insert("msg".into(), "{ $n -> [one] { $n } clause *[other] { $n } clauses }".into());
-    let b1 = Bindings { n: Some("1".into()), pn: None, parent: None, self_: None, labels: &labels };
-    let b2 = Bindings { n: Some("2".into()), pn: None, parent: None, self_: None, labels: &labels };
+    labels.insert(
+        "msg".into(),
+        "{ $n -> [one] { $n } clause *[other] { $n } clauses }".into(),
+    );
+    let b1 = kaleidl::Bindings {
+        n: Some("1".into()),
+        pn: None,
+        parent: None,
+        self_: None,
+        labels: &labels,
+    };
+    let b2 = kaleidl::Bindings {
+        n: Some("2".into()),
+        pn: None,
+        parent: None,
+        self_: None,
+        labels: &labels,
+    };
     assert_eq!(resolve_message("{msg}", &b1).unwrap(), "1 clause");
     assert_eq!(resolve_message("{msg}", &b2).unwrap(), "2 clauses");
-    assert_eq!(plural_category("ja", "1"), Some("other"));
-    assert_eq!(plural_category("fr-CA", "0"), Some("one"));
 }

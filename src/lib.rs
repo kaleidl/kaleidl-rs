@@ -17,7 +17,6 @@
 //! depth-first iteration).
 
 pub mod lml;
-pub mod plural;
 
 pub use lml::{
     load_lml, load_lml_file, profile_from_lml_tree, LmlError, LML_ARTIFACT,
@@ -543,6 +542,14 @@ pub fn label_vocabulary(key: &str) -> Option<&'static str> {
         .map(|(_, v)| *v)
 }
 
+/// The default vocabulary as an owned id → pattern map.
+fn label_vocabulary_pairs() -> HashMap<String, String> {
+    LABEL_VOCABULARY
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
+}
+
 fn is_vocab_key(s: &str) -> bool {
     let mut chars = s.chars();
     match chars.next() {
@@ -564,16 +571,131 @@ pub struct Bindings<'l> {
     pub labels: &'l HashMap<String, String>,
 }
 
-/// Catalog message nesting bound: `{ message }` references resolve
-/// within the catalog at most this deep.
-pub const FLUENT_MAX_DEPTH: usize = 5;
+/// The merged label catalog: the host labels over the English default
+/// vocabulary, keyed by message id. The reserved underscore namespace
+/// (`_locale` and friends) is metadata, never a message.
+fn merged_catalog(labels: &HashMap<String, String>) -> HashMap<String, String> {
+    let mut merged: HashMap<String, String> = label_vocabulary_pairs();
+    for (key, value) in labels {
+        if is_catalog_id(key) {
+            merged.insert(key.clone(), value.clone());
+        }
+    }
+    merged
+}
+
+/// A catalog id the engines can reference: the `{key}` token alphabet,
+/// with no leading underscore.
+fn is_catalog_id(key: &str) -> bool {
+    let mut chars = key.chars();
+    match chars.next() {
+        Some(first) if first.is_ascii_alphabetic() => {}
+        _ => return false,
+    }
+    chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// The catalog as parsed rhoella messages: every merged entry becomes
+/// one FTL message (`id = pattern`), the pattern's newlines indented as
+/// FTL continuation lines. Deterministic order (sorted ids) so parse
+/// behavior cannot depend on hash layout.
+fn catalog_messages(
+    labels: &HashMap<String, String>,
+) -> std::result::Result<HashMap<String, rhoella::Message>, ResolutionError> {
+    let merged = merged_catalog(labels);
+    let mut ids: Vec<&String> = merged.keys().collect();
+    ids.sort();
+    let mut source = String::new();
+    for id in ids {
+        let pattern = merged[id.as_str()].replace('\n', "\n    ");
+        source.push_str(id);
+        source.push_str(" = ");
+        source.push_str(&pattern);
+        source.push('\n');
+    }
+    let parsed = rhoella::parse(&source)
+        .map_err(|err| ResolutionError(format!("catalog parse failed: {err}")))?;
+    Ok(parsed
+        .into_iter()
+        .map(|message| (message.id.clone(), message))
+        .collect())
+}
+
+/// The `{ message-id }` references of a pattern, in first-occurrence
+/// order: every brace-delimited, non-`$` inner token, at any nesting
+/// depth — a reference inside an unselected selector variant must
+/// resolve too, because the catalog contract makes an unknown
+/// reference a profile error wherever it sits.
+fn pattern_references(value: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let bytes = value.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b'{' {
+            if let Some(close) = find_matching_brace(value, i) {
+                let inner = value[i + 1..close].trim();
+                if !inner.starts_with('$')
+                    && !inner.contains("->")
+                    && !inner.is_empty()
+                    && !out.iter().any(|seen| seen == inner)
+                {
+                    out.push(inner.to_string());
+                }
+                i = close + 1;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// The catalog contract's profile errors, checked before resolution:
+/// an unknown message reference, and a reference cycle. rhoella renders
+/// both softly (its Fluent-source fallbacks); MN 112 raises them.
+fn check_catalog(
+    value: &str,
+    labels: &HashMap<String, String>,
+) -> std::result::Result<(), ResolutionError> {
+    let merged = merged_catalog(labels);
+    let mut stack: Vec<String> = Vec::new();
+    visit(value, &mut stack, &merged)
+}
+
+fn visit(
+    value: &str,
+    stack: &mut Vec<String>,
+    merged: &HashMap<String, String>,
+) -> std::result::Result<(), ResolutionError> {
+    for reference in pattern_references(value) {
+        let Some(pattern) = merged.get(&reference) else {
+            return Err(ResolutionError(format!(
+                "catalog message references unknown message {reference:?}"
+            )));
+        };
+        if stack.iter().any(|seen| seen == &reference) {
+            return Err(ResolutionError(format!(
+                "cyclic catalog message reference: {reference}"
+            )));
+        }
+        stack.push(reference.clone());
+        let result = visit(pattern, stack, merged);
+        stack.pop();
+        result?;
+    }
+    Ok(())
+}
 
 fn find_matching_brace(s: &str, open_idx: usize) -> Option<usize> {
     let bytes = s.as_bytes();
     let mut depth = 0usize;
     let mut i = open_idx;
     while i < bytes.len() {
-        if bytes[i] == b'\\' && i + 1 < bytes.len() && matches!(bytes[i + 1], b'{' | b'}' | b'\\') {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
             i += 2;
             continue;
         }
@@ -590,171 +712,33 @@ fn find_matching_brace(s: &str, open_idx: usize) -> Option<usize> {
     None
 }
 
-fn resolve_selector(
-    inner: &str,
-    vars: &[(&str, String)],
-    b: &Bindings,
-    depth: usize,
-) -> std::result::Result<String, ResolutionError> {
-    let (lhs, rhs) = inner
-        .split_once("->")
-        .ok_or_else(|| ResolutionError(format!("malformed Fluent selector {:?}", inner)))?;
-    let var_name = lhs
-        .trim()
-        .strip_prefix('$')
-        .ok_or_else(|| ResolutionError(format!("selector target must be a $variable: {:?}", lhs)))?
-        .trim();
-    let key_val = vars
-        .iter()
-        .find(|(k, _)| *k == var_name)
-        .map(|(_, v)| v.as_str())
-        .unwrap_or("");
-
-    let mut variants: Vec<(bool, &str, &str)> = Vec::new();
-    let bytes = rhs.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
-            i += 1;
-        }
-        if i >= bytes.len() {
-            break;
-        }
-        let is_default = if bytes[i] == b'*' {
-            i += 1;
-            true
-        } else {
-            false
-        };
-        if i >= bytes.len() || bytes[i] != b'[' {
-            return Err(ResolutionError(format!(
-                "expected '[' in Fluent selector variant near {:?}",
-                &rhs[i..]
-            )));
-        }
-        let close_bracket = rhs[i + 1..]
-            .find(']')
-            .map(|rel| i + 1 + rel)
-            .ok_or_else(|| ResolutionError("unclosed '[' in Fluent selector".into()))?;
-        let key = rhs[i + 1..close_bracket].trim();
-        let val_start = close_bracket + 1;
-        let mut j = val_start;
-        let mut brace_depth = 0usize;
-        while j < bytes.len() {
-            if bytes[j] == b'\\' && j + 1 < bytes.len() {
-                j += 2;
-                continue;
-            }
-            if bytes[j] == b'{' {
-                brace_depth += 1;
-            } else if bytes[j] == b'}' {
-                brace_depth = brace_depth.saturating_sub(1);
-            } else if brace_depth == 0
-                && (bytes[j] == b'[' || (bytes[j] == b'*' && j + 1 < bytes.len() && bytes[j + 1] == b'['))
-            {
-                break;
-            }
-            j += 1;
-        }
-        variants.push((is_default, key, rhs[val_start..j].trim()));
-        i = j;
-    }
-
-    let locale = b.labels.get("_locale").map(String::as_str).unwrap_or("en");
-    let category = plural::plural_category(locale, key_val);
-    let chosen = variants
-        .iter()
-        .find(|(_, k, _)| *k == key_val)
-        .or_else(|| {
-            category.and_then(|cat| variants.iter().find(|(_, k, _)| *k == cat))
-        })
-        .or_else(|| variants.iter().find(|(is_def, _, _)| *is_def))
-        .ok_or_else(|| ResolutionError("Fluent selector has no matching or default variant".into()))?;
-    resolve_message_depth(chosen.2, b, depth + 1)
-}
-
-// Label catalog values are Fluent message patterns (metanorma/
-// fluent-min semantics): `{ $var }` placeables bind from the labeller
-// bindings, `{ $var -> [key] ... *[other] ... }` selects by exact match,
-// `{ message }` references resolve within the catalog (default
-// vocabulary + host labels), depth is bounded, and a missing variable
-// renders as its own literal `{$name}`.
-fn resolve_message_depth(
-    value: &str,
-    b: &Bindings,
-    depth: usize,
-) -> std::result::Result<String, ResolutionError> {
-    if depth > FLUENT_MAX_DEPTH {
-        return Err(ResolutionError("catalog message nesting too deep".into()));
-    }
-    let vars = [
-        ("n", b.n.clone().unwrap_or_default()),
-        ("pn", b.pn.clone().unwrap_or_default()),
-        ("parent", b.parent.clone().unwrap_or_default()),
-        ("self", b.self_.clone().unwrap_or_default()),
-    ];
-    let mut out = String::new();
-    let bytes = value.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        let ch = value[i..].chars().next().expect("valid utf-8");
-        if ch == '\\' && i + 2 < bytes.len() + 1 && matches!(bytes[i + 1], b'{' | b'}' | b'\\') {
-            out.push(bytes[i + 1] as char);
-            i += 2;
-            continue;
-        }
-        if ch == '{' {
-            match find_matching_brace(value, i) {
-                Some(close) => {
-                    let inner = value[i + 1..close].trim();
-                    if inner.contains("->") {
-                        out.push_str(&resolve_selector(inner, &vars, b, depth)?);
-                    } else if let Some(name) = inner.strip_prefix('$') {
-                        let name = name.trim();
-                        match vars.iter().find(|(k, _)| *k == name) {
-                            Some((_, v)) => out.push_str(v),
-                            None => out.push_str(&format!("{{${}}}", name)),
-                        }
-                    } else {
-                        let ref_value = b
-                            .labels
-                            .get(inner)
-                            .cloned()
-                            .or_else(|| label_vocabulary(inner).map(str::to_string));
-                        match ref_value {
-                            Some(v) => {
-                                out.push_str(&resolve_message_depth(&v, b, depth + 1)?);
-                            }
-                            None => {
-                                return Err(ResolutionError(format!(
-                                    "catalog message references unknown message {:?}",
-                                    inner
-                                )));
-                            }
-                        }
-                    }
-                    i = close + 1;
-                    continue;
-                }
-                None => {
-                    out.push(ch);
-                    i += ch.len_utf8();
-                    continue;
-                }
-            }
-        }
-        out.push(ch);
-        i += ch.len_utf8();
-    }
-    Ok(out)
-}
-
 /// Resolve a catalog message (a Fluent pattern: `{ $var }` placeables
 /// bound from the bindings, `{ message }` references resolved within
-/// the catalog — the default vocabulary plus the host labels).
-/// Mirrors the gem's rhoella-backed Renderer catalog resolution.
+/// the catalog — the default vocabulary plus the host labels, with the
+/// reserved `_locale` entry selecting the CLDR plural-category locale).
+/// Resolution is the rhoella engine's (metanorma/fluent-min): exact
+/// selector matches first, then the CLDR cardinal category of an
+/// integer value, then the `*` variant; a missing variable renders its
+/// own sigil literal.
 pub fn resolve_message(value: &str, bindings: &Bindings) -> std::result::Result<String, ResolutionError> {
-    resolve_message_depth(value, bindings, 0)
+    check_catalog(value, bindings.labels)?;
+    let locale = bindings
+        .labels
+        .get("_locale")
+        .cloned()
+        .unwrap_or_else(|| "en".into());
+    let vars: HashMap<String, String> = [
+        ("n", bindings.n.clone().unwrap_or_default()),
+        ("pn", bindings.pn.clone().unwrap_or_default()),
+        ("parent", bindings.parent.clone().unwrap_or_default()),
+        ("self", bindings.self_.clone().unwrap_or_default()),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect();
+    let messages = catalog_messages(bindings.labels)?;
+    rhoella::format_with_options(value, &vars, &messages, &locale, false)
+        .map_err(|err| ResolutionError(format!("catalog resolution failed: {err}")))
 }
 
 /// MN 112 "string interpolation": substitutes the placeholders `%n`,
