@@ -16,7 +16,7 @@ specification for document labeling (LADL).
 cargo add kaleidl
 ```
 
-Label catalog resolution is the rhoella engine (metanorma/fluent-min).
+Label catalog resolution is the rhoella engine (rhoella/rhoella).
 Fluent selector expressions fall back to the **CLDR cardinal plural
 category** of the catalog's `_locale`; the CLDR tables live in the
 sealed `rhoella-cldr` data package, loaded from the `RHOELLA_CLDR_DATA`
@@ -41,6 +41,7 @@ fn element(etype: &str, id: &str, context: &str) -> Element {
         id: id.into(),
         context: Some(context.into()),
         definition: None,
+        number: None,
         children: Vec::new(),
     }
 }
