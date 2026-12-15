@@ -3,6 +3,26 @@
 All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.18] - 2026-12-15
+
+### Changed
+
+- The label catalog layer is the **rhoella engine** (metanorma/
+  fluent-min, the fleet's l10n layer): Fluent selector expressions
+  resolve through rhoella — exact matches first, then the **CLDR
+  cardinal plural category** of an integer value under the catalog's
+  reserved `_locale` entry (default `"en"`, metanorma/docs#28), then
+  the default arm. The hand-rolled CLDR tables (`src/plural.rs`) and
+  the pattern scanners are deleted; the reference sets read rhoella's
+  parse (`Message#references`). The plural tables come from the sealed
+  `rhoella-cldr` data package (`RHOELLA_CLDR_DATA` /
+  `rhoella::cldr_data::set_data_dir`); a selector that needs a
+  category without the data fails loudly.
+- The catalog nesting bound counts from the entry pattern again: a
+  six-message chain renders, a seventh refuses (the contract the
+  nesting-boundary vectors pin; the rhoella delegation had reset the
+  count per resolution).
+
 ## [0.1.15] - 2026-12-13
 
 ### Changed
