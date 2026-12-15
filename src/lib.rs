@@ -647,6 +647,9 @@ fn visit_refs(
     stack: &mut Vec<String>,
 ) -> std::result::Result<(), ResolutionError> {
     for reference in references {
+        if stack.len() >= 5 {
+            return Err(ResolutionError("catalog message nesting too deep".into()));
+        }
         let Some(message) = messages.get(reference) else {
             return Err(ResolutionError(format!(
                 "catalog message references unknown message {reference:?}"
