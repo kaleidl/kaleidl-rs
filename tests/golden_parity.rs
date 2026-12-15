@@ -130,6 +130,12 @@ const I18N_SOTA: VectorSet = VectorSet {
     expected: "i18n-sota-tree-labels.json",
     labels: Some("i18n-sota-labels.json"),
 };
+const CLDR_PLURALS: VectorSet = VectorSet {
+    profile: "cldr_plurals_label_style.yaml",
+    document: "cldr-plurals-tree.json",
+    expected: "cldr-plurals-tree-labels.json",
+    labels: Some("cldr-plurals-labels.json"),
+};
 
 fn vectors_dir() -> String {
     format!("{}/vectors", env!("CARGO_MANIFEST_DIR"))
@@ -266,6 +272,11 @@ fn ledger_financial_tree_matches_reference() {
 #[test]
 fn i18n_sota_tree_matches_reference() {
     assert_set(&I18N_SOTA);
+}
+
+#[test]
+fn cldr_plurals_tree_matches_reference() {
+    assert_set(&CLDR_PLURALS);
 }
 
 #[test]
