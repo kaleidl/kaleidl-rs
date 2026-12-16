@@ -560,12 +560,13 @@ fn is_vocab_key(s: &str) -> bool {
 }
 
 /// The render bindings (the gem's Renderer bindings hash): the
-/// sequence value, the parent labeller value, the carrier element's
-/// rendered global label, the element's own local label, and the host
-/// labels dictionary.
+/// sequence value, the parent labeller value, the hierarchical path, the
+/// carrier element's rendered global label, the element's own local
+/// label, and the host labels dictionary.
 pub struct Bindings<'l> {
     pub n: Option<String>,
     pub pn: Option<String>,
+    pub h: Option<String>,
     pub parent: Option<String>,
     pub self_: Option<String>,
     pub labels: &'l HashMap<String, String>,
@@ -697,13 +698,18 @@ pub fn resolve_message(value: &str, bindings: &Bindings) -> std::result::Result<
 }
 
 /// MN 112 "string interpolation": substitutes the placeholders `%n`,
-/// `%pn`, `%parent`, `%self` and the `{key}` vocabulary tokens in a
-/// label template pattern with the bound values (the gem's
-/// Runtime::Renderer.render). A `%n`/`%pn` placeholder with no value
-/// bound is a profile error.
+/// `%pn`, `%parent`, `%self`, `%h` and the `{key}` vocabulary tokens in
+/// a label template pattern with the bound values (the gem's
+/// Runtime::Renderer.render). A `%n`/`%pn`/`%h` placeholder with no
+/// value bound is a profile error.
 pub fn render(pattern: &str, b: &Bindings) -> std::result::Result<String, ResolutionError> {
-    const TOKENS: [(&str, &str); 4] =
-        [("%pn", "pn"), ("%parent", "parent"), ("%self", "self"), ("%n", "n")];
+    const TOKENS: [(&str, &str); 5] = [
+        ("%pn", "pn"),
+        ("%parent", "parent"),
+        ("%self", "self"),
+        ("%h", "h"),
+        ("%n", "n"),
+    ];
     let mut out = String::new();
     let bytes = pattern.as_bytes();
     let mut index = 0;
@@ -715,6 +721,7 @@ pub fn render(pattern: &str, b: &Bindings) -> std::result::Result<String, Resolu
                 let value = match *key {
                     "n" => &b.n,
                     "pn" => &b.pn,
+                    "h" => &b.h,
                     "parent" => &b.parent,
                     _ => &b.self_,
                 };
@@ -1579,11 +1586,12 @@ pub fn condition_holds(condition: &serde_json::Value, total: usize) -> std::resu
 fn join_hierarchical(
     parent_hier: &Option<String>,
     raw: &Option<String>,
+    separator: &str,
 ) -> Option<String> {
     match (parent_hier, raw) {
         (Some(hier), None) => Some(hier.clone()),
         (None, raw) => raw.clone(),
-        (Some(hier), Some(raw)) => Some(format!("{}.{}", hier, raw)),
+        (Some(hier), Some(raw)) => Some(format!("{hier}{separator}{raw}")),
     }
 }
 
@@ -1710,6 +1718,17 @@ impl Engine {
         };
         let parent = self.find_parent_entry(labeller_index, ancestors)?;
         let parent_hier = parent.and_then(|index| self.plan[index].hierarchical.clone());
+        // MN 112 Labeller#hierarchical_separator: the separator written
+        // after the parent entry's labeller value in the hierarchical
+        // path (default "."). A lettered-part labeller declares " ".
+        let hierarchical_separator = parent
+            .and_then(|index| {
+                self.resolved
+                    .labeller(self.plan[index].labeller_index)
+                    .prop_str("hierarchical_separator")
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| ".".to_string());
         let labeller_name = self.resolved.labeller(labeller_index).name.clone();
         let labeller_id = self
             .resolved
@@ -1736,7 +1755,7 @@ impl Engine {
                 (Some(position), self.sequence_raw(&sequence_ref, position)?)
             }
         };
-        let hierarchical = join_hierarchical(&parent_hier, &raw_value);
+        let hierarchical = join_hierarchical(&parent_hier, &raw_value, &hierarchical_separator);
         let entry = Entry {
             element_addr,
             element_id: element.id.clone(),
@@ -1941,6 +1960,7 @@ impl Engine {
             let bindings = Bindings {
                 n: self.plan[i].raw_value.clone(),
                 pn: parent_hier.clone(),
+                h: self.plan[i].hierarchical.clone(),
                 parent: carrier_global,
                 self_: None,
                 labels: &self.labels_input,

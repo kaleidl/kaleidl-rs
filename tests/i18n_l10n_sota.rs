@@ -11,6 +11,7 @@ fn fluent_selector_exact_match_and_default() {
     let b1 = Bindings {
         n: Some("1".into()),
         pn: None,
+        h: None,
         parent: None,
         self_: None,
         labels: &labels,
@@ -18,6 +19,7 @@ fn fluent_selector_exact_match_and_default() {
     let b2 = Bindings {
         n: Some("2".into()),
         pn: None,
+        h: None,
         parent: None,
         self_: None,
         labels: &labels,

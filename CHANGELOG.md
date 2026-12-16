@@ -3,6 +3,18 @@
 All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- `Labeller.hierarchical_separator` (MN 112 "Hierarchical paths"): the
+  separator written between this labeller's value and a descendant
+  element's value when the hierarchical path extends it (default ".").
+  A lettered-part scheme declares `" "` and gets "A 1", "A 1.1" — the
+  mixed ancestor join of metanorma-bsh#21.
+- The `%h` template placeholder: the element's hierarchical path, as
+  carried in `Label.hierarchical`.
+
 ## [0.1.18] - 2026-12-15
 
 ### Changed
