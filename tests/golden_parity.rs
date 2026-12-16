@@ -136,6 +136,12 @@ const CLDR_PLURALS: VectorSet = VectorSet {
     expected: "cldr-plurals-tree-labels.json",
     labels: Some("cldr-plurals-labels.json"),
 };
+const MIXED_JOIN: VectorSet = VectorSet {
+    profile: "mixed_join_label_style.yaml",
+    document: "mixed-join-tree.json",
+    expected: "mixed-join-tree-labels.json",
+    labels: None,
+};
 
 fn vectors_dir() -> String {
     format!("{}/vectors", env!("CARGO_MANIFEST_DIR"))
@@ -277,6 +283,11 @@ fn i18n_sota_tree_matches_reference() {
 #[test]
 fn cldr_plurals_tree_matches_reference() {
     assert_set(&CLDR_PLURALS);
+}
+
+#[test]
+fn mixed_join_tree_matches_reference() {
+    assert_set(&MIXED_JOIN);
 }
 
 #[test]

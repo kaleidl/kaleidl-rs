@@ -15,8 +15,8 @@ on:
 
 env:
   # TESTSUITE_REF pins the published snapshot (kaleidl/kaleidl-testsuite
-  # v0.1.4, the financial-ledger tranche).
-  TESTSUITE_REF: "v0.1.6"
+  # v0.1.7, the mixed-join tranche).
+  TESTSUITE_REF: "v0.1.7"
 
 jobs:
   test:
