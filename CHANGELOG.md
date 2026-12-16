@@ -15,6 +15,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The `%h` template placeholder: the element's hierarchical path, as
   carried in `Label.hierarchical`.
 
+- MN 112 "Validation" is enforced by `load_yaml` and `load_lml`: a wrong
+  schema or missing/extra keys, duplicate instance names, unknown model
+  types, malformed or unresolved `{ref:}` references, YAML aliases or
+  custom tags, and repeated mapping keys are rejected with the gem's
+  ParseError/ResolutionError taxonomy.
+
 ## [0.1.18] - 2026-12-15
 
 ### Changed

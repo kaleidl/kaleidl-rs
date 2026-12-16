@@ -95,6 +95,7 @@ fn a_crlf_profile_labels_identically_to_its_lf_twin() {
 #[test]
 fn the_yaml_path_parses_a_crlf_profile_identically_to_its_lf_twin() {
     let yaml_lf = "\
+schema: mn112/1
 instances:
 - name: Doc
   type: LabelContext
