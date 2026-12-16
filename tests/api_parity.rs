@@ -240,7 +240,7 @@ fn both_realizations_drive_the_engine_to_the_same_labels() {
 #[test]
 fn a_yaml_source_parses_through_load_yaml_and_a_broken_one_raises_parse() {
     let profile = load_yaml(
-        "instances:\n- name: S\n  type: LabelStyle\n  properties: {}\n",
+        "schema: mn112/1\ninstances:\n- name: S\n  type: LabelStyle\n  properties: {}\n",
     )
     .expect("the YAML source must load");
     assert_eq!(profile.instances[0].name, "S");

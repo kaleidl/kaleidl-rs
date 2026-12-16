@@ -33,11 +33,38 @@ pub const LML_ARTIFACT_CHECKSUM: &str =
 /// LML loading failure: artifact verification, parse rejection, or a
 /// tree that does not carry the instance shape the mapper expects.
 #[derive(Debug)]
-pub struct LmlError(pub String);
+pub struct LmlError {
+    message: String,
+    resolution: bool,
+}
+
+impl LmlError {
+    pub(crate) fn parse(message: impl Into<String>) -> Self {
+        LmlError {
+            message: message.into(),
+            resolution: false,
+        }
+    }
+
+    pub(crate) fn resolution(message: impl Into<String>) -> Self {
+        LmlError {
+            message: message.into(),
+            resolution: true,
+        }
+    }
+
+    pub(crate) fn is_resolution(&self) -> bool {
+        self.resolution
+    }
+
+    pub(crate) fn message(&self) -> &str {
+        &self.message
+    }
+}
 
 impl std::fmt::Display for LmlError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.0)
+        write!(f, "{}", self.message)
     }
 }
 
@@ -45,7 +72,7 @@ impl std::error::Error for LmlError {}
 
 impl From<parsanol::PargError> for LmlError {
     fn from(err: parsanol::PargError) -> Self {
-        LmlError(err.to_string())
+        LmlError::parse(err.to_string())
     }
 }
 
@@ -84,7 +111,7 @@ fn span_value<'a>(node: &'a Value, key: &str) -> Result<&'a str, LmlError> {
     node.get(key)
         .and_then(|span| span.get("value"))
         .and_then(Value::as_str)
-        .ok_or_else(|| LmlError(format!("LML parse tree: missing span {key:?}")))
+        .ok_or_else(|| LmlError::parse(format!("LML parse tree: missing span {key:?}")))
 }
 
 /// The items of a repetition site (`block`, `array`, the instance
@@ -108,7 +135,7 @@ fn map_value(node: &Value) -> Result<Value, LmlError> {
         let raw = span_value(node, "integer")?;
         let parsed: i64 = raw
             .parse()
-            .map_err(|_| LmlError(format!("LML integer {raw:?} is out of range")))?;
+            .map_err(|_| LmlError::parse(format!("LML integer {raw:?} is out of range")))?;
         return Ok(json!(parsed));
     }
     if node.get("symbol").is_some() {
@@ -146,7 +173,7 @@ fn map_value(node: &Value) -> Result<Value, LmlError> {
         }
         return Ok(Value::Object(out));
     }
-    Err(LmlError("unreachable LML value kind".into()))
+    Err(LmlError::parse("unreachable LML value kind"))
 }
 
 /// Map a parsanol `lml` parse tree to the Profile the engine consumes.
@@ -154,7 +181,7 @@ pub fn profile_from_lml_tree(tree: &Value) -> Result<Profile, LmlError> {
     let mut instances: Vec<Instance> = Vec::new();
     for node in items(Some(tree)) {
         let Some(inst) = node.get("instance") else {
-            return Err(LmlError("LML parse tree: expected an instance node".into()));
+            return Err(LmlError::parse("LML parse tree: expected an instance node"));
         };
         // The quoted-name header form (Type "Name") captures the name
         // with its quotes; normalize to the bare identifier.
@@ -170,7 +197,7 @@ pub fn profile_from_lml_tree(tree: &Value) -> Result<Profile, LmlError> {
         };
         let instance_type = span_value(inst, "type")?;
         if name.is_empty() || instance_type.is_empty() {
-            return Err(LmlError("LML parse tree: instance needs name and type".into()));
+            return Err(LmlError::parse("LML parse tree: instance needs name and type"));
         }
         let mut properties = Map::new();
         for entry in items(inst.get("block")) {
@@ -180,19 +207,25 @@ pub fn profile_from_lml_tree(tree: &Value) -> Result<Profile, LmlError> {
             let key = span_value(attr, "key")?;
             properties.insert(key.to_string(), map_value(attr)?);
         }
-        let instance = Instance {
+        instances.push(Instance {
             name,
             instance_type: instance_type.to_string(),
             properties: Value::Object(properties),
-        };
-        // Later declarations of the same name override, as the map-based
-        // ports do; the first position wins.
-        match instances.iter().position(|i| i.name == instance.name) {
-            Some(index) => instances[index] = instance,
-            None => instances.push(instance),
-        }
+        });
     }
+    validate_lml_instances(&instances)?;
     Ok(Profile { instances })
+}
+
+/// MN 112 "Validation" over the LML realization's instances: unique
+/// names, known model types, well-formed references, and references
+/// that resolve to a declared instance or a built-in sequence.
+fn validate_lml_instances(instances: &[Instance]) -> Result<(), LmlError> {
+    crate::validate_instance_list(instances)
+        .map_err(|err| match err {
+            crate::Error::Resolution(error) => LmlError::resolution(format!("{}", error.0)),
+            other => LmlError::parse(other.to_string()),
+        })
 }
 
 /// Normalize profile-source line endings once at the input: CRLF
@@ -225,7 +258,7 @@ pub fn load_lml(source: &str) -> Result<Profile, LmlError> {
 /// Parse an LML profile file into a Profile.
 pub fn load_lml_file(path: &str) -> Result<Profile, LmlError> {
     let source = std::fs::read_to_string(path)
-        .map_err(|err| LmlError(format!("cannot read {path}: {err}")))?;
+        .map_err(|err| LmlError::parse(format!("cannot read {path}: {err}")))?;
     load_lml(&source)
 }
 

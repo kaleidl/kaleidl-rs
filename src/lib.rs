@@ -45,10 +45,381 @@ pub fn load_profile(path: &str) -> std::result::Result<Profile, Error> {
 }
 
 /// Parse a YAML-profile source string into a Profile (the gem's
-/// `ProfileLoader.load_yaml`).
+/// `ProfileLoader.load_yaml`), enforcing the MN 112 "Validation"
+/// rejection list: no aliases or custom tags, no repeated mapping
+/// keys, the `mn112/1` schema with the exact keys, unique instance
+/// names, well-formed `{ref:}` mappings, and references that resolve
+/// to a declared instance or a built-in sequence.
 pub fn load_yaml(source: &str) -> std::result::Result<Profile, Error> {
-    serde_yaml::from_str(source)
-        .map_err(|err| ParseError(format!("YAML profile parse failed: {err}")).into())
+    reject_yaml_aliases(source)?;
+    let value: serde_yaml::Value = serde_yaml::from_str(source)
+        .map_err(|err| parse_failure(format!("YAML profile parse failed: {err}")))?;
+    reject_yaml_tags(&value)?;
+    let instances = yaml_instances(&value)?;
+    validate_instance_list(&instances)?;
+    Ok(Profile { instances })
+}
+
+/// The schema value of an `mn112/1` YAML profile realization.
+pub const PROFILE_SCHEMA: &str = "mn112/1";
+
+/// The instance model types a profile realization may declare (the MN
+/// 112 core models plus the host-facing ContentElement and Label).
+const PROFILE_INSTANCE_TYPES: [&str; 8] = [
+    "LabelStyle",
+    "LabelContext",
+    "Labeller",
+    "LabelTemplate",
+    "NumericSequence",
+    "CharacterSequence",
+    "ContentElement",
+    "Label",
+];
+
+fn parse_failure(message: impl Into<String>) -> Error {
+    Error::Parse(ParseError(message.into()))
+}
+
+fn mapping_get<'a>(
+    map: &'a serde_yaml::Mapping,
+    key: &str,
+) -> Option<&'a serde_yaml::Value> {
+    map.iter()
+        .find(|(candidate, _)| candidate.as_str() == Some(key))
+        .map(|(_, value)| value)
+}
+
+fn yaml_instances(value: &serde_yaml::Value) -> std::result::Result<Vec<Instance>, Error> {
+    let map = value.as_mapping().ok_or_else(|| {
+        parse_failure(
+            "a YAML realization is a mapping with exactly the keys `schema` and `instances`",
+        )
+    })?;
+    let mut keys: Vec<&str> = Vec::with_capacity(map.len());
+    for key in map.keys() {
+        let Some(name) = key.as_str() else {
+            return Err(parse_failure("mapping keys must be plain scalars"));
+        };
+        keys.push(name);
+    }
+    keys.sort_unstable();
+    if keys != ["instances", "schema"] {
+        return Err(parse_failure(
+            "a YAML realization is a mapping with exactly the keys `schema` and `instances`",
+        ));
+    }
+    let schema = mapping_get(map, "schema")
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
+    if schema != PROFILE_SCHEMA {
+        return Err(parse_failure(format!(
+            "unsupported schema {schema:?}; expected {PROFILE_SCHEMA:?}"
+        )));
+    }
+    let sequence = mapping_get(map, "instances")
+        .and_then(|value| value.as_sequence())
+        .ok_or_else(|| parse_failure("`instances` must be a sequence"))?;
+    let mut instances = Vec::with_capacity(sequence.len());
+    for raw in sequence {
+        let item = raw.as_mapping().ok_or_else(|| {
+            parse_failure(
+                "each instance mapping has exactly the keys `name`, `type` and `properties`",
+            )
+        })?;
+        let mut item_keys: Vec<&str> = Vec::with_capacity(item.len());
+        for key in item.keys() {
+            let Some(name) = key.as_str() else {
+                return Err(parse_failure("mapping keys must be plain scalars"));
+            };
+            item_keys.push(name);
+        }
+        item_keys.sort_unstable();
+        if item_keys != ["name", "properties", "type"] {
+            return Err(parse_failure(
+                "each instance mapping has exactly the keys `name`, `type` and `properties`",
+            ));
+        }
+        let name = mapping_get(item, "name")
+            .and_then(|value| value.as_str())
+            .unwrap_or("");
+        if name.is_empty() {
+            return Err(parse_failure("instance name must be a non-empty string"));
+        }
+        let instance_type = mapping_get(item, "type")
+            .and_then(|value| value.as_str())
+            .unwrap_or("");
+        if instance_type.is_empty() {
+            return Err(parse_failure(format!(
+                "instance needs name and type: {name:?}"
+            )));
+        }
+        let properties = match mapping_get(item, "properties") {
+            None | Some(serde_yaml::Value::Null) => {
+                serde_json::Value::Object(serde_json::Map::new())
+            }
+            Some(value) if value.is_mapping() => yaml_to_json(value)?,
+            Some(_) => {
+                return Err(parse_failure(format!(
+                    "instance {name:?} properties must be a mapping"
+                )))
+            }
+        };
+        instances.push(Instance {
+            name: name.to_string(),
+            instance_type: instance_type.to_string(),
+            properties,
+        });
+    }
+    Ok(instances)
+}
+
+fn yaml_to_json(value: &serde_yaml::Value) -> std::result::Result<serde_json::Value, Error> {
+    use serde_json::Value as Json;
+    Ok(match value {
+        serde_yaml::Value::Null => Json::Null,
+        serde_yaml::Value::Bool(flag) => Json::Bool(*flag),
+        serde_yaml::Value::Number(number) => {
+            if let Some(int) = number.as_i64() {
+                Json::Number(int.into())
+            } else if let Some(uint) = number.as_u64() {
+                Json::Number(uint.into())
+            } else if let Some(float) = number.as_f64() {
+                let parsed = serde_json::Number::from_f64(float).ok_or_else(|| {
+                    parse_failure("non-finite number in profile")
+                })?;
+                Json::Number(parsed)
+            } else {
+                return Err(parse_failure("number out of range in profile"));
+            }
+        }
+        serde_yaml::Value::String(text) => Json::String(text.clone()),
+        serde_yaml::Value::Sequence(items) => Json::Array(
+            items
+                .iter()
+                .map(yaml_to_json)
+                .collect::<std::result::Result<Vec<_>, _>>()?,
+        ),
+        serde_yaml::Value::Mapping(map) => {
+            let mut out = serde_json::Map::new();
+            for (key, item) in map {
+                let Some(name) = key.as_str() else {
+                    return Err(parse_failure("mapping keys must be plain scalars"));
+                };
+                out.insert(name.to_string(), yaml_to_json(item)?);
+            }
+            Json::Object(out)
+        }
+        serde_yaml::Value::Tagged(_) => {
+            return Err(parse_failure(
+                "custom tags are not allowed in a realization",
+            ))
+        }
+    })
+}
+
+fn reject_yaml_tags(value: &serde_yaml::Value) -> std::result::Result<(), Error> {
+    match value {
+        serde_yaml::Value::Tagged(_) => Err(parse_failure(
+            "custom tags are not allowed in a realization",
+        )),
+        serde_yaml::Value::Sequence(items) => {
+            for item in items {
+                reject_yaml_tags(item)?;
+            }
+            Ok(())
+        }
+        serde_yaml::Value::Mapping(map) => {
+            for (key, item) in map {
+                reject_yaml_tags(key)?;
+                reject_yaml_tags(item)?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// MN 112 "Validation" forbids YAML aliases. serde_yaml resolves
+/// aliases while parsing, so the raw source is checked first: an alias
+/// (`*name`) is a node token at a node-start position, outside quoted
+/// scalars, comments and block scalars.
+fn reject_yaml_aliases(source: &str) -> std::result::Result<(), Error> {
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut block_parent_indent: Option<usize> = None;
+    for line in source.split('\n') {
+        let trimmed = line.trim_start_matches(' ');
+        let indent = line.len() - trimmed.len();
+        if let Some(parent) = block_parent_indent {
+            if trimmed.trim_end_matches('\r').is_empty() || indent > parent {
+                continue;
+            }
+            block_parent_indent = None;
+        }
+        let mut prev_sig: Option<char> = None;
+        let mut prev_was_space = true;
+        let mut chars = line.chars().peekable();
+        while let Some(c) = chars.next() {
+            if in_single {
+                if c == '\'' {
+                    if chars.peek() == Some(&'\'') {
+                        chars.next();
+                    } else {
+                        in_single = false;
+                    }
+                }
+                prev_sig = Some('x');
+                prev_was_space = c.is_whitespace();
+                continue;
+            }
+            if in_double {
+                if c == '\\' {
+                    chars.next();
+                } else if c == '"' {
+                    in_double = false;
+                }
+                prev_sig = Some('x');
+                prev_was_space = c.is_whitespace();
+                continue;
+            }
+            if c == '#' && prev_was_space {
+                break;
+            }
+            if c == '\'' {
+                in_single = true;
+                prev_sig = Some('x');
+                prev_was_space = false;
+                continue;
+            }
+            if c == '"' {
+                in_double = true;
+                prev_sig = Some('x');
+                prev_was_space = false;
+                continue;
+            }
+            if c == '*' {
+                let next_is_name = chars
+                    .peek()
+                    .map(|next| {
+                        next.is_ascii_alphanumeric() || *next == '_' || *next == '-'
+                    })
+                    .unwrap_or(false);
+                let node_start = matches!(
+                    prev_sig,
+                    None | Some(':')
+                        | Some('-')
+                        | Some('[')
+                        | Some('{')
+                        | Some(',')
+                        | Some('?')
+                );
+                if next_is_name && node_start {
+                    return Err(parse_failure(
+                        "aliases are not allowed in a realization",
+                    ));
+                }
+            }
+            if (c == '|' || c == '>') && prev_sig == Some(':') {
+                block_parent_indent = Some(indent);
+                break;
+            }
+            if c.is_whitespace() {
+                prev_was_space = true;
+            } else {
+                prev_sig = Some(c);
+                prev_was_space = false;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// MN 112 "Validation" over the instance list of a realization:
+/// unique names, known model types, well-formed `{ref:}` mappings,
+/// and references resolving to a declared instance or a built-in
+/// sequence.
+pub(crate) fn validate_instance_list(instances: &[Instance]) -> std::result::Result<(), Error> {
+    let mut seen: std::collections::HashSet<&str> =
+        std::collections::HashSet::with_capacity(instances.len());
+    let mut repeated: Vec<&str> = Vec::new();
+    for instance in instances {
+        if !seen.insert(instance.name.as_str())
+            && !repeated.contains(&instance.name.as_str())
+        {
+            repeated.push(&instance.name);
+        }
+    }
+    if !repeated.is_empty() {
+        return Err(parse_failure(format!(
+            "duplicate instance name in profile: {}",
+            repeated.join(", ")
+        )));
+    }
+    for instance in instances {
+        if !PROFILE_INSTANCE_TYPES.contains(&instance.instance_type.as_str()) {
+            return Err(parse_failure(format!(
+                "instance {:?} realizes unknown model {:?}",
+                instance.name, instance.instance_type
+            )));
+        }
+    }
+    let declared: std::collections::HashSet<&str> =
+        instances.iter().map(|instance| instance.name.as_str()).collect();
+    for instance in instances {
+        let mut refs = Vec::new();
+        collect_refs(&instance.properties, &instance.name, &mut refs)?;
+        for reference in refs {
+            if declared.contains(reference.as_str())
+                || builtin_sequence(&reference).is_some()
+            {
+                continue;
+            }
+            return Err(Error::Resolution(ResolutionError(format!(
+                "instance {:?} references undefined instance {:?}",
+                instance.name, reference
+            ))));
+        }
+    }
+    Ok(())
+}
+
+fn collect_refs(
+    value: &serde_json::Value,
+    instance_name: &str,
+    refs: &mut Vec<String>,
+) -> std::result::Result<(), Error> {
+    match value {
+        serde_json::Value::Object(map) => {
+            if let Some(reference) = map.get("ref") {
+                if map.len() != 1 {
+                    return Err(parse_failure(format!(
+                        "instance {instance_name:?} has a ref mapping with keys other than `ref`"
+                    )));
+                }
+                match reference {
+                    serde_json::Value::String(name) if !name.is_empty() => {
+                        refs.push(name.clone());
+                    }
+                    _ => {
+                        return Err(parse_failure(format!(
+                            "instance {instance_name:?} has a ref mapping whose value is not a string"
+                        )));
+                    }
+                }
+            } else {
+                for item in map.values() {
+                    collect_refs(item, instance_name, refs)?;
+                }
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                collect_refs(item, instance_name, refs)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 fn load_yaml_file(path: &str) -> std::result::Result<Profile, Error> {
@@ -505,8 +876,11 @@ impl From<SequenceExhaustedError> for Error {
 
 impl From<LmlError> for Error {
     fn from(err: LmlError) -> Self {
-        // LML parse failures raise ParseError in the gem.
-        Error::Parse(ParseError(err.0))
+        if err.is_resolution() {
+            Error::Resolution(ResolutionError(err.message().to_string()))
+        } else {
+            Error::Parse(ParseError(err.message().to_string()))
+        }
     }
 }
 
