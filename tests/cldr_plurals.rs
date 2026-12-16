@@ -38,6 +38,7 @@ fn eval(pattern: &str, locale: &str, n: &str) -> String {
     let b = kaleidl::Bindings {
         n: Some(n.into()),
         pn: None,
+        h: None,
         parent: None,
         self_: None,
         labels: &labels,
@@ -91,6 +92,7 @@ fn english_default_locale_when_omitted() {
     let b1 = kaleidl::Bindings {
         n: Some("1".into()),
         pn: None,
+        h: None,
         parent: None,
         self_: None,
         labels: &labels,
@@ -98,6 +100,7 @@ fn english_default_locale_when_omitted() {
     let b2 = kaleidl::Bindings {
         n: Some("2".into()),
         pn: None,
+        h: None,
         parent: None,
         self_: None,
         labels: &labels,
