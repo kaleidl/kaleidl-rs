@@ -395,9 +395,10 @@ pub struct Label {
     /// The rendered global (reference) label — the gem's
     /// `global_value`.
     pub reference: String,
-    /// The ancestor-chain path joined with "." — the hierarchical
-    /// label the element's `%pn` descendants chain through; None when
-    /// the labeller carries no sequence.
+    /// The ancestor-chain path joined with each ancestor labeller's
+    /// `hierarchical_separator` (default ".") — the hierarchical label
+    /// the element's `%pn` descendants chain through and `%h` renders;
+    /// None when the labeller carries no sequence.
     pub hierarchical: Option<String>,
     /// The raw sequence value at the element's position (the gem's
     /// `sequence_value`); None when the labeller carries no sequence.
