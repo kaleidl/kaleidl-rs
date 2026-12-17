@@ -60,22 +60,6 @@ pub fn load_yaml(source: &str) -> std::result::Result<Profile, Error> {
     Ok(Profile { instances })
 }
 
-/// The schema value of an `mn112/1` YAML profile realization.
-pub const PROFILE_SCHEMA: &str = "mn112/1";
-
-/// The instance model types a profile realization may declare (the MN
-/// 112 core models plus the host-facing ContentElement and Label).
-const PROFILE_INSTANCE_TYPES: [&str; 8] = [
-    "LabelStyle",
-    "LabelContext",
-    "Labeller",
-    "LabelTemplate",
-    "NumericSequence",
-    "CharacterSequence",
-    "ContentElement",
-    "Label",
-];
-
 fn parse_failure(message: impl Into<String>) -> Error {
     Error::Parse(ParseError(message.into()))
 }
@@ -111,9 +95,10 @@ fn yaml_instances(value: &serde_yaml::Value) -> std::result::Result<Vec<Instance
     let schema = mapping_get(map, "schema")
         .and_then(|value| value.as_str())
         .unwrap_or("");
-    if schema != PROFILE_SCHEMA {
+    let expected_schema = builtins().profile_schema.as_str();
+    if schema != expected_schema {
         return Err(parse_failure(format!(
-            "unsupported schema {schema:?}; expected {PROFILE_SCHEMA:?}"
+            "unsupported schema {schema:?}; expected {expected_schema:?}"
         )));
     }
     let sequence = mapping_get(map, "instances")
@@ -356,7 +341,11 @@ pub(crate) fn validate_instance_list(instances: &[Instance]) -> std::result::Res
         )));
     }
     for instance in instances {
-        if !PROFILE_INSTANCE_TYPES.contains(&instance.instance_type.as_str()) {
+        if !builtins()
+            .profile_instance_types
+            .iter()
+            .any(|known| known == &instance.instance_type)
+        {
             return Err(parse_failure(format!(
                 "instance {:?} realizes unknown model {:?}",
                 instance.name, instance.instance_type
@@ -912,45 +901,82 @@ impl From<LmlError> for Error {
     }
 }
 
-/// The English label vocabulary backing `{key}` tokens (the gem's
-/// Runtime::Defaults::LABEL_VOCABULARY) — the isodoc i18n key set;
-/// hosts supply language tables through `Engine::new`.
-pub const LABEL_VOCABULARY: &[(&str, &str)] = &[
-    ("clause", "Clause"),
-    ("subclause", "Clause"),
-    ("annex", "Annex"),
-    ("appendix", "Appendix"),
-    ("section", "Section"),
-    ("figure", "Figure"),
-    ("table", "Table"),
-    ("formula", "Formula"),
-    ("inequality", "Inequality"),
-    ("note", "NOTE"),
-    ("note_xref", "NOTE"),
-    ("note_to_entry", "Note { $n } to entry"),
-    ("note_to_entry_xref", "{ $parent }, Note { $n } to entry"),
-    ("example", "EXAMPLE"),
-    ("example_xref", "EXAMPLE"),
-    ("termexample", "EXAMPLE"),
-    ("list", "List"),
-    ("introduction", "Introduction"),
-    ("norm_annex", "normative"),
-    ("inform_annex", "informative"),
-];
+/// The runtime-independent built-in definitions (builtins.json, the
+/// mn112-builtins/1 SSOT shared by every runtime): the default
+/// sequences, the labeling formats they render, and the default English
+/// label vocabulary.
+struct Builtins {
+    profile_schema: String,
+    profile_instance_types: Vec<String>,
+    formats: serde_json::Map<String, serde_json::Value>,
+    sequences: serde_json::Map<String, serde_json::Value>,
+    label_vocabulary: HashMap<String, String>,
+}
 
+fn builtins() -> &'static Builtins {
+    static BUILTINS: std::sync::OnceLock<Builtins> = std::sync::OnceLock::new();
+    BUILTINS.get_or_init(|| {
+        let value: serde_json::Value = serde_json::from_str(include_str!("builtins.json"))
+            .expect("builtins.json must be valid JSON");
+        let formats = value
+            .get("formats")
+            .and_then(serde_json::Value::as_object)
+            .cloned()
+            .expect("builtins.json formats");
+        let sequences = value
+            .get("sequences")
+            .and_then(serde_json::Value::as_object)
+            .cloned()
+            .expect("builtins.json sequences");
+        let label_vocabulary = value
+            .get("label_vocabulary")
+            .and_then(serde_json::Value::as_object)
+            .map(|map| {
+                map.iter()
+                    .filter_map(|(key, pattern)| {
+                        pattern
+                            .as_str()
+                            .map(|text| (key.clone(), text.to_string()))
+                    })
+                    .collect()
+            })
+            .expect("builtins.json label_vocabulary");
+        let profile_schema = value
+            .get("profile_schema")
+            .and_then(serde_json::Value::as_str)
+            .expect("builtins.json profile_schema")
+            .to_string();
+        let profile_instance_types = value
+            .get("profile_instance_types")
+            .and_then(serde_json::Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .expect("builtins.json profile_instance_types");
+        Builtins {
+            profile_schema,
+            profile_instance_types,
+            formats,
+            sequences,
+            label_vocabulary,
+        }
+    })
+}
+
+/// The English label vocabulary backing `{key}` tokens (the gem's
+/// Runtime::Defaults::LABEL_VOCABULARY) — loaded from builtins.json;
+/// hosts supply language tables through `Engine::new`.
 pub fn label_vocabulary(key: &str) -> Option<&'static str> {
-    LABEL_VOCABULARY
-        .iter()
-        .find(|(k, _)| *k == key)
-        .map(|(_, v)| *v)
+    builtins().label_vocabulary.get(key).map(String::as_str)
 }
 
 /// The default vocabulary as an owned id → pattern map.
 fn label_vocabulary_pairs() -> HashMap<String, String> {
-    LABEL_VOCABULARY
-        .iter()
-        .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect()
+    builtins().label_vocabulary.clone()
 }
 
 fn is_vocab_key(s: &str) -> bool {
@@ -1176,20 +1202,6 @@ pub fn render(pattern: &str, b: &Bindings) -> std::result::Result<String, Resolu
     Ok(out)
 }
 
-fn alpha_upper(n: usize) -> String {
-    digits(n, 26)
-        .iter()
-        .map(|d| (64 + *d as u8) as char)
-        .collect()
-}
-
-// The positional numeral systems are digit mappings of the decimal
-// positional system (MN 112 "Positional numeral systems (extended)"):
-// each carries the same compounding behavior as the decimal digits and
-// differs only in the code point its zero sits at — Arabic-Indic
-// U+0660, Thai U+0E50, Devanagari U+0966, Bengali U+09E6, Khmer
-// U+17E0, Lao U+0ED0, Myanmar U+1040 and the extended Arabic-Indic
-// digits U+06F0.
 fn positional(zero: u32, number: usize) -> String {
     number
         .to_string()
@@ -1201,220 +1213,30 @@ fn positional(zero: u32, number: usize) -> String {
         .collect()
 }
 
-const ROMAN: [(usize, &str); 13] = [
-    (1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"),
-    (90, "XC"), (50, "L"), (40, "XL"), (10, "X"), (9, "IX"),
-    (5, "V"), (4, "IV"), (1, "I"),
-];
-
-/// The greedy descending additive algorithm — the Roman-numeral
-/// algorithm, shared by every additive letter-numeral tradition: the
-/// largest table value not above the remainder is emitted and
-/// subtracted. A value above the table's largest entry therefore repeats
-/// that entry (4000 = MMMM), which is how the traditions without a mark
-/// above their top letter extend.
-fn additive(number: usize, table: &[(usize, &str)]) -> String {
+fn additive_json(number: usize, table: &serde_json::Value) -> String {
     let mut out = String::new();
     let mut n = number;
-    for (value, letters) in table {
-        while n >= *value {
-            out.push_str(letters);
-            n -= *value;
+    if let Some(entries) = table.as_array() {
+        for entry in entries {
+            if let Some(pair) = entry.as_array() {
+                let value = pair
+                    .first()
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0) as usize;
+                if let Some(letters) = pair.get(1).and_then(serde_json::Value::as_str) {
+                    while value > 0 && n >= value {
+                        out.push_str(letters);
+                        n -= value;
+                    }
+                }
+            }
         }
     }
     out
 }
 
-fn roman_full(number: usize) -> String {
-    additive(number, &ROMAN)
-}
-
-// The Armenian letter-numeral tradition (MN 112 "Letter-numeral
-// traditions"), descending: units Ա–Թ (1–9, U+0531–U+0539), decades
-// Ժ–Ղ (10–90, U+053A–U+0542), hundreds Ճ–Ջ (100–900, U+0543–U+054B) and
-// thousands Ռ onwards (1000–9000, U+054C–U+0554). Additive with no
-// subtractive forms — ԺԱ = 11 — as in CLDR's `%armenian-upper` rules.
-const ARMENIAN: [(usize, &str); 36] = [
-    (9000, "Ք"), (8000, "Փ"), (7000, "Ւ"), (6000, "Ց"), (5000, "Ր"),
-    (4000, "Տ"), (3000, "Վ"), (2000, "Ս"), (1000, "Ռ"),
-    (900, "Ջ"), (800, "Պ"), (700, "Չ"), (600, "Ո"), (500, "Շ"),
-    (400, "Ն"), (300, "Յ"), (200, "Մ"), (100, "Ճ"),
-    (90, "Ղ"), (80, "Ձ"), (70, "Հ"), (60, "Կ"), (50, "Ծ"),
-    (40, "Խ"), (30, "Լ"), (20, "Ի"), (10, "Ժ"),
-    (9, "Թ"), (8, "Ը"), (7, "Է"), (6, "Զ"), (5, "Ե"),
-    (4, "Դ"), (3, "Գ"), (2, "Բ"), (1, "Ա"),
-];
-
-// The Georgian letter-numeral tradition, descending. Unlike Armenian the
-// numeral alphabet is not the modern letter order — it runs through the
-// archaic letters ჱ (8), ჲ (60), ჴ (7000) and ჵ (10000) — so the values
-// are spelled out one by one (CLDR's `%georgian` rules; the Mkhedruli
-// letters carry no numeric property in the UCD).
-const GEORGIAN: [(usize, &str); 37] = [
-    (10000, "ჵ"), (9000, "ჰ"), (8000, "ჯ"), (7000, "ჴ"), (6000, "ხ"),
-    (5000, "ჭ"), (4000, "წ"), (3000, "ძ"), (2000, "ც"), (1000, "ჩ"),
-    (900, "შ"), (800, "ყ"), (700, "ღ"), (600, "ქ"), (500, "ფ"),
-    (400, "უ"), (300, "ტ"), (200, "ს"), (100, "რ"),
-    (90, "ჟ"), (80, "პ"), (70, "ო"), (60, "ჲ"), (50, "ნ"),
-    (40, "მ"), (30, "ლ"), (20, "კ"), (10, "ი"),
-    (9, "თ"), (8, "ჱ"), (7, "ზ"), (6, "ვ"), (5, "ე"),
-    (4, "დ"), (3, "გ"), (2, "ბ"), (1, "ა"),
-];
-
-const CYRILLIC_UPPER: [&str; 32] = [
-    "А", "Б", "В", "Г", "Д", "Е", "Ж", "З", "И", "Й", "К", "Л", "М", "Н",
-    "О", "П", "Р", "С", "Т", "У", "Ф", "Х", "Ц", "Ч", "Ш", "Щ", "Ъ", "Ы",
-    "Ь", "Э", "Ю", "Я",
-];
-const CYRILLIC_LOWER: [&str; 32] = [
-    "а", "б", "в", "г", "д", "е", "ж", "з", "и", "й", "к", "л", "м", "н",
-    "о", "п", "р", "с", "т", "у", "ф", "х", "ц", "ч", "ш", "щ", "ъ", "ы",
-    "ь", "э", "ю", "я",
-];
-const GREEK_UPPER: [&str; 24] = [
-    "Α", "Β", "Γ", "Δ", "Ε", "Ζ", "Η", "Θ", "Ι", "Κ", "Λ", "Μ", "Ν", "Ξ",
-    "Ο", "Π", "Ρ", "Σ", "Τ", "Υ", "Φ", "Χ", "Ψ", "Ω",
-];
-const GREEK_LOWER: [&str; 24] = [
-    "α", "β", "γ", "δ", "ε", "ζ", "η", "θ", "ι", "κ", "λ", "μ", "ν", "ξ",
-    "ο", "π", "ρ", "σ", "τ", "υ", "φ", "χ", "ψ", "ω",
-];
-const HEBREW: [&str; 22] = [
-    "א", "ב", "ג", "ד", "ה", "ו", "ז", "ח", "ט", "י", "כ", "ל", "מ", "נ",
-    "ס", "ע", "פ", "צ", "ק", "ר", "ש", "ת",
-];
-const KATAKANA_IROHA: [&str; 47] = [
-    "イ", "ロ", "ハ", "ニ", "ホ", "ヘ", "ト", "チ", "リ", "ヌ", "ル", "ヲ",
-    "ワ", "カ", "ヨ", "タ", "レ", "ソ", "ツ", "ネ", "ナ", "ラ", "ム", "ウ",
-    "ヰ", "ノ", "オ", "ク", "ヤ", "マ", "ケ", "フ", "コ", "エ", "テ", "ア",
-    "サ", "キ", "ユ", "メ", "ミ", "シ", "ヱ", "ヒ", "モ", "セ", "ス",
-];
-const KATAKANA: [&str; 46] = [
-    "ア", "イ", "ウ", "エ", "オ", "カ", "キ", "ク", "ケ", "コ", "サ", "シ",
-    "ス", "セ", "ソ", "タ", "チ", "ツ", "テ", "ト", "ナ", "ニ", "ヌ", "ネ",
-    "ノ", "ハ", "ヒ", "フ", "ヘ", "ホ", "マ", "ミ", "ム", "メ", "モ", "ヤ",
-    "ユ", "ヨ", "ラ", "リ", "ル", "レ", "ロ", "ワ", "ヲ", "ン",
-];
-const HANGUL: [&str; 14] = [
-    "가", "나", "다", "라", "마", "바", "사", "아", "자", "차", "카", "타",
-    "파", "하",
-];
-const ARABIC_ABJAD: [&str; 28] = [
-    "أ", "ب", "ج", "د", "ه", "و", "ز", "ح", "ط", "ي", "ك", "ل", "م", "ن",
-    "س", "ع", "ف", "ص", "ق", "ر", "ش", "ت", "ث", "خ", "ذ", "ض", "ظ", "غ",
-];
-
-/// One East-Asian compound-numeral grammar: the digit table, the three
-/// magnitude markers inside a four-digit group and the markers of the
-/// groups beyond it. The Chinese, Japanese and Korean systems and the
-/// amendment's two Chinese ledger conventions all compound alike — they
-/// differ only in this table.
-struct CjkGrammar {
-    units: [&'static str; 10],
-    ten: &'static str,
-    hundred: &'static str,
-    thousand: &'static str,
-    /// The 10^4 group markers, least significant first — 万, 亿. Above the
-    /// last of them the grammar repeats it, as the additive traditions
-    /// repeat their largest letter above their tables.
-    groups: [&'static str; 2],
-    /// The financial-instrument rule: the tens position always carries its
-    /// unit, so 10 reads 壹拾 and 110 壹佰壹拾, where the common numerals
-    /// drop a lone unit before the tens marker (十, 一百十).
-    mandatory_unit_on_tens: bool,
-    /// An empty position inside a compound reads 零 — 105 = 壹佰零伍 —
-    /// where the common numerals leave it unmarked (一百五).
-    zero_on_empty_position: bool,
-}
-
-/// The alteration-resistant "ledger" digits (壹, 贰, 叁 …), shared by the
-/// two ledger conventions; the common numerals spell the same values
-/// 一, 二, 三 ….
-const LEDGER_UNITS: [&str; 10] = ["零", "壹", "贰", "叁", "肆", "伍", "陆", "柒", "捌", "玖"];
-
-const CJK: [(&str, CjkGrammar); 5] = [
-    (
-        "chinese",
-        CjkGrammar {
-            units: ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"],
-            ten: "十",
-            hundred: "百",
-            thousand: "千",
-            groups: ["万", "亿"],
-            mandatory_unit_on_tens: false,
-            zero_on_empty_position: false,
-        },
-    ),
-    (
-        "japanese",
-        CjkGrammar {
-            units: ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"],
-            ten: "十",
-            hundred: "百",
-            thousand: "千",
-            groups: ["万", "億"],
-            mandatory_unit_on_tens: false,
-            zero_on_empty_position: false,
-        },
-    ),
-    (
-        "korean",
-        CjkGrammar {
-            units: ["영", "일", "이", "삼", "사", "오", "육", "칠", "팔", "구"],
-            ten: "십",
-            hundred: "백",
-            thousand: "천",
-            groups: ["만", "억"],
-            mandatory_unit_on_tens: false,
-            zero_on_empty_position: false,
-        },
-    ),
-    // The alteration-resistant "ledger" numerals (壹, 贰, 叁...) over the
-    // same grammar, with the ledger markers 拾, 佰, 仟 (MN 112
-    // "Ledger numerals": compounds follow the Chinese numeral grammar).
-    // This is the counter form: the tens position drops its lone unit, so
-    // 10 reads 拾 and 11 拾壹, as CLDR's zh `%spellout-cardinal-financial`
-    // rules it (`10: 拾[>>]`).
-    (
-        "chinese_ledger",
-        CjkGrammar {
-            units: LEDGER_UNITS,
-            ten: "拾",
-            hundred: "佰",
-            thousand: "仟",
-            groups: ["万", "亿"],
-            mandatory_unit_on_tens: false,
-            zero_on_empty_position: false,
-        },
-    ),
-    // The financial-instrument form of the same numerals: the tens
-    // position carries its unit — 10 壹拾, 11 壹拾壹, 110 壹佰壹拾 — and an
-    // empty position reads 零 (105 壹佰零伍), the composition CLDR's zh
-    // `%spellout-cardinal` gives the common numerals. The hundreds and
-    // thousands never drop their unit, so they take no extra one (100
-    // 壹佰, 1000 壹仟).
-    (
-        "chinese_ledger_financial",
-        CjkGrammar {
-            units: LEDGER_UNITS,
-            ten: "拾",
-            hundred: "佰",
-            thousand: "仟",
-            groups: ["万", "亿"],
-            mandatory_unit_on_tens: true,
-            zero_on_empty_position: true,
-        },
-    ),
-];
-
-fn cjk_grammar(fmt: &str) -> Option<&'static CjkGrammar> {
-    CJK.iter()
-        .find(|(name, _)| *name == fmt)
-        .map(|(_, grammar)| grammar)
-}
-
-// Bijective (spreadsheet-style) decomposition of a 1-based number
-// into digits of the given radix (the gem's Sequences.digits).
+/// Bijective (spreadsheet-style) decomposition of a 1-based number
+/// into digits of the given radix (the gem's Sequences.digits).
 pub fn digits(number: usize, radix: usize) -> Vec<usize> {
     let mut out = Vec::new();
     let mut n = number;
@@ -1426,17 +1248,66 @@ pub fn digits(number: usize, radix: usize) -> Vec<usize> {
     out
 }
 
-fn compound(units: &[&str; 10], count: usize, marker: &str, drop_single_unit: bool) -> String {
+fn string_list(value: Option<&serde_json::Value>) -> Vec<String> {
+    value
+        .and_then(serde_json::Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn enclosed_number(
+    fmt: &str,
+    spec: &serde_json::Value,
+    number: usize,
+) -> std::result::Result<String, Error> {
+    if let Some(ranges) = spec.get("ranges").and_then(serde_json::Value::as_array) {
+        for range in ranges {
+            let Some(values) = range.as_array() else {
+                continue;
+            };
+            let from = values.first().and_then(serde_json::Value::as_u64);
+            let to = values.get(1).and_then(serde_json::Value::as_u64);
+            let base = values.get(2).and_then(serde_json::Value::as_u64);
+            if let (Some(from), Some(to), Some(base)) = (from, to, base) {
+                if number as u64 >= from && number as u64 <= to {
+                    let code_point = base as u32 + (number as u64 - from) as u32;
+                    return char::from_u32(code_point)
+                        .map(|c| c.to_string())
+                        .ok_or_else(|| {
+                            Error::Other(format!("unknown labeling format: {fmt:?}"))
+                        });
+                }
+            }
+        }
+    }
+    let fallback = spec
+        .get("fallback_format")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("decimal");
+    let mut rendered = format_configured(fallback, number)?;
+    if let Some(template) = spec
+        .get("fallback_template")
+        .and_then(serde_json::Value::as_str)
+    {
+        rendered = template.replace("{value}", &rendered);
+    }
+    Ok(rendered)
+}
+
+fn compound(units: &[String], count: usize, marker: &str, drop_single_unit: bool) -> String {
     let prefix = if count == 1 && drop_single_unit {
         ""
     } else {
-        units[count]
+        units.get(count).map(String::as_str).unwrap_or("")
     };
-    format!("{}{}", prefix, marker)
+    format!("{prefix}{marker}")
 }
 
-/// The number as four-digit groups, most significant first — 12,345,678
-/// reads as the groups 1234 and 5678 — the unit the CJK grammars compose.
 fn cjk_groups(number: usize) -> Vec<usize> {
     let mut groups = Vec::new();
     let mut rest = number;
@@ -1447,31 +1318,41 @@ fn cjk_groups(number: usize) -> Vec<usize> {
     groups
 }
 
-/// The marker of the group `index` places above the units: none for the
-/// units group, then 万, 亿, and the last marker repeated beyond them.
-fn cjk_group_marker(grammar: &CjkGrammar, index: usize) -> &'static str {
-    if index == 0 {
-        ""
-    } else {
-        grammar.groups[(index - 1).min(grammar.groups.len() - 1)]
-    }
-}
-
-fn east_asian(fmt: &str, number: usize) -> String {
-    let grammar = cjk_grammar(fmt).expect("known cjk grammar");
-    let units = &grammar.units;
-    let markers = [grammar.thousand, grammar.hundred, grammar.ten];
+fn east_asian(spec: &serde_json::Value, number: usize) -> String {
+    let units = string_list(spec.get("units"));
+    let markers = [
+        spec.get("thousand")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or(""),
+        spec.get("hundred")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or(""),
+        spec.get("ten")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or(""),
+    ];
+    let group_markers = string_list(spec.get("groups"));
+    let mandatory = spec
+        .get("mandatory_unit_on_tens")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let zero_on_empty = spec
+        .get("zero_on_empty_position")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
     let groups = cjk_groups(number);
     let mut out = String::new();
-    // An empty position passed inside the compound: the financial ledger
-    // form marks it 零 before the next digit, the common numerals do not.
     let mut empty_position = false;
     for (index, &group) in groups.iter().enumerate() {
-        // An entire group left empty is skipped — 壹亿, not 壹亿万.
         if group == 0 {
             continue;
         }
-        let group_digits = [group / 1000, group / 100 % 10, group / 10 % 10, group % 10];
+        let group_digits = [
+            group / 1000,
+            group / 100 % 10,
+            group / 10 % 10,
+            group % 10,
+        ];
         for (position, &digit) in group_digits.iter().enumerate() {
             if digit == 0 {
                 if !out.is_empty() {
@@ -1479,112 +1360,149 @@ fn east_asian(fmt: &str, number: usize) -> String {
                 }
                 continue;
             }
-            if empty_position && grammar.zero_on_empty_position {
-                out.push_str(units[0]);
+            if empty_position && zero_on_empty {
+                out.push_str(units.first().map(String::as_str).unwrap_or(""));
             }
             empty_position = false;
             if position < 3 {
-                // The hundreds and thousands always carry their unit; the
-                // tens position drops a lone one in the common numerals.
                 out.push_str(&compound(
-                    units,
+                    &units,
                     digit,
                     markers[position],
-                    position == 2 && !grammar.mandatory_unit_on_tens,
+                    position == 2 && !mandatory,
                 ));
             } else {
-                out.push_str(units[digit]);
+                out.push_str(units.get(digit).map(String::as_str).unwrap_or(""));
             }
         }
-        out.push_str(cjk_group_marker(grammar, groups.len() - index - 1));
+        let group_index = groups.len() - index - 1;
+        if group_index > 0 && !group_markers.is_empty() {
+            let marker_index = (group_index - 1).min(group_markers.len() - 1);
+            out.push_str(&group_markers[marker_index]);
+        }
     }
     out
 }
 
-/// Enclosed numerals (MN 112 "Enclosed sequences"): the enclosed forms
-/// cover a fixed range and the sequence falls back past it — to the
-/// plain decimal for the circled (beyond 50) and parenthesized (beyond
-/// 20) forms, and to the Chinese compound numerals for the circled CJK
-/// forms (beyond 10).
-fn enclosed(code_point: u32) -> String {
-    char::from_u32(code_point)
-        .expect("an enclosed numeral code point")
-        .to_string()
-}
-
-/// Circled decimal numbers: ① … ⑳ (U+2460–U+2473), then the extended
-/// circled forms ㉑ … ㉟ (U+3251–U+325F) and ㊱ … ㊿ (U+32B1–U+32BF),
-/// then plain decimals.
-fn circled(number: usize) -> String {
-    match number {
-        1..=20 => enclosed(0x2460 + (number as u32 - 1)),
-        21..=35 => enclosed(0x3251 + (number as u32 - 21)),
-        36..=50 => enclosed(0x32B1 + (number as u32 - 36)),
-        _ => number.to_string(),
-    }
-}
-
-/// Decimal numbers in parentheses: ⑴ … ⒇ (U+2474–U+2487), then the
-/// plain decimal in ordinary parentheses — (21), (22).
-fn parenthesized(number: usize) -> String {
-    match number {
-        1..=20 => enclosed(0x2474 + (number as u32 - 1)),
-        _ => format!("({number})"),
-    }
-}
-
-/// Circled CJK numerals: ㊀ … ㊉ (U+3280–U+3289), then the plain
-/// Chinese compound numerals — 十一, 十二.
-fn cjk_circled(number: usize) -> String {
-    match number {
-        1..=10 => enclosed(0x3280 + (number as u32 - 1)),
-        _ => east_asian("chinese", number),
-    }
-}
-
-// Ethiopic numerals, the huēta tradition (MN 112 "Letter-numeral
-// traditions"): units ፩–፱ (U+1369–U+1371), tens ፲–፺ (U+1372–U+137A),
-// the hundred mark ፻ (U+137B) and the ten-thousand mark ፼ (U+137C).
-// Tens precede units (፲፩ = 11); a mark carries the count before it,
-// the bare mark standing for one — ፻ = 100, ፪፻ = 200, ፲፻ = 1000,
-// ፼ = 10000 — as in CLDR's `%ethiopic` rules.
-fn ethiopic(number: usize) -> String {
+fn ethiopic(
+    number: usize,
+    units: &[String],
+    tens: &[String],
+    hundred: &str,
+    ten_thousand: &str,
+) -> String {
     if number >= 10_000 {
-        return ethiopic_mark(number, 10_000, '\u{137C}');
+        return ethiopic_mark(
+            number,
+            10_000,
+            ten_thousand,
+            units,
+            tens,
+            hundred,
+            ten_thousand,
+        );
     }
     if number >= 100 {
-        return ethiopic_mark(number, 100, '\u{137B}');
+        return ethiopic_mark(number, 100, hundred, units, tens, hundred, ten_thousand);
     }
     let mut out = String::new();
-    let tens = number / 10;
-    if tens > 0 {
-        out.push(ethiopic_digit(0x1372, tens));
+    let t = number / 10;
+    if t > 0 {
+        out.push_str(tens.get(t - 1).map(String::as_str).unwrap_or(""));
     }
-    let ones = number % 10;
-    if ones > 0 {
-        out.push(ethiopic_digit(0x1369, ones));
+    let o = number % 10;
+    if o > 0 {
+        out.push_str(units.get(o - 1).map(String::as_str).unwrap_or(""));
     }
     out
 }
 
-/// The Ethiopic mark composition: the count before `mark` — spelled out
-/// again, and omitted when it is one — then the remainder.
-fn ethiopic_mark(number: usize, scale: usize, mark: char) -> String {
+fn ethiopic_mark(
+    number: usize,
+    scale: usize,
+    mark: &str,
+    units: &[String],
+    tens: &[String],
+    hundred: &str,
+    ten_thousand: &str,
+) -> String {
     let count = number / scale;
     let mut out = String::new();
     if count > 1 {
-        out.push_str(&ethiopic(count));
+        out.push_str(&ethiopic(count, units, tens, hundred, ten_thousand));
     }
-    out.push(mark);
+    out.push_str(mark);
     let rest = number % scale;
     if rest > 0 {
-        out.push_str(&ethiopic(rest));
+        out.push_str(&ethiopic(rest, units, tens, hundred, ten_thousand));
     }
     out
 }
 
-fn ethiopic_digit(base: u32, digit: usize) -> char {
-    char::from_u32(base + digit as u32 - 1).expect("an Ethiopic numeral code point")
+fn format_configured(fmt: &str, number: usize) -> std::result::Result<String, Error> {
+    let spec = builtins()
+        .formats
+        .get(fmt)
+        .ok_or_else(|| Error::Other(format!("unknown labeling format: {fmt:?}")))?;
+    let kind = spec
+        .get("kind")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    match kind {
+        "decimal" => Ok(number.to_string()),
+        "additive" => {
+            let mut out = additive_json(
+                number,
+                spec.get("table").unwrap_or(&serde_json::Value::Null),
+            );
+            if spec
+                .get("lowercase")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false)
+            {
+                out = out.to_lowercase();
+            }
+            Ok(out)
+        }
+        "bijective_alpha" => {
+            let radix = spec
+                .get("radix")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(26) as usize;
+            let first = spec
+                .get("first")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(65) as u32;
+            let out: String = digits(number, radix)
+                .iter()
+                .filter_map(|d| char::from_u32(first + *d as u32 - 1))
+                .collect();
+            Ok(out)
+        }
+        "positional" => {
+            let zero = spec
+                .get("zero")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0) as u32;
+            Ok(positional(zero, number))
+        }
+        "enclosed" => enclosed_number(fmt, spec, number),
+        "cjk" => Ok(east_asian(spec, number)),
+        "ethiopic" => {
+            let units = string_list(spec.get("units"));
+            let tens = string_list(spec.get("tens"));
+            let hundred = spec
+                .get("hundred_mark")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("");
+            let ten_thousand = spec
+                .get("ten_thousand_mark")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("");
+            Ok(ethiopic(number, &units, &tens, hundred, ten_thousand))
+        }
+        _ => Err(Error::Other(format!("unknown labeling format: {fmt:?}"))),
+    }
 }
 
 /// Labeling formats: renders a 1-based numeric value in a particular
@@ -1597,138 +1515,19 @@ pub fn format_number(fmt: &str, number: usize) -> std::result::Result<String, Er
             "sequence value must be positive, got {number}"
         )));
     }
-    match fmt {
-        "decimal" => Ok(number.to_string()),
-        "roman_upper" => Ok(roman_full(number)),
-        "roman_lower" => Ok(roman_full(number).to_lowercase()),
-        "alpha_upper" => Ok(alpha_upper(number)),
-        "alpha_lower" => Ok(alpha_upper(number).to_lowercase()),
-        "arabic_indic" => Ok(positional(0x0660, number)),
-        "thai" => Ok(positional(0x0E50, number)),
-        "devanagari" => Ok(positional(0x0966, number)),
-        "bengali" => Ok(positional(0x09E6, number)),
-        "khmer" => Ok(positional(0x17E0, number)),
-        "lao" => Ok(positional(0x0ED0, number)),
-        "myanmar" => Ok(positional(0x1040, number)),
-        "extended_arabic" => Ok(positional(0x06F0, number)),
-        "circled" => Ok(circled(number)),
-        "parenthesized" => Ok(parenthesized(number)),
-        "cjk_circled" => Ok(cjk_circled(number)),
-        "armenian" => Ok(additive(number, &ARMENIAN)),
-        "georgian" => Ok(additive(number, &GEORGIAN)),
-        "ethiopic" => Ok(ethiopic(number)),
-        "chinese" | "japanese" | "korean" | "chinese_ledger" | "chinese_ledger_financial" => {
-            Ok(east_asian(fmt, number))
-        }
-        other => Err(Error::Other(format!(
-            "unknown labeling format: {other:?}"
-        ))),
-    }
+    format_configured(fmt, number)
 }
 
-fn numeric_spec(fmt: &str) -> (&'static str, serde_json::Value) {
-    (
-        "NumericSequence",
-        serde_json::json!({"initial_value": 1, "increment": 1, "format": fmt}),
-    )
-}
-
-fn char_sequence_spec(characters: Vec<String>) -> (&'static str, serde_json::Value) {
-    (
-        "CharacterSequence",
-        serde_json::json!({"characters": characters, "expansion_rule": "prepend_prefix"}),
-    )
-}
-
-// The default sequences required of a LADL-compliant runtime (MN 112
-// "NumericSequence"); built fresh on each lookup.
 /// The builtin default sequence registry lookup (the gem's
-/// Sequences::Registry.lookup): the thirty MN 112 default sequences
-/// by instance name, built fresh on each lookup. Fifteen come from the
-/// published spec; the enclosed, positional, letter-numeral and ledger
-/// families from its sequences amendment.
+/// Sequences::Registry.lookup): the MN 112 default sequences by instance
+/// name, read from the shared builtins.json definitions.
 pub fn builtin_sequence(name: &str) -> Option<Instance> {
-    let (instance_type, properties) = match name {
-        "DecimalNumericSequence" => numeric_spec("decimal"),
-        "ArabicNumericSequence" => numeric_spec("arabic_indic"),
-        "ArabicIndicNumericSequence" => (
-            "NumericSequence",
-            serde_json::json!({
-                "initial_value": 1, "increment": 1,
-                "format": "arabic_indic", "char_direction": "rtl"
-            }),
-        ),
-        "RomanUpperNumericSequence" => numeric_spec("roman_upper"),
-        "RomanLowerNumericSequence" => numeric_spec("roman_lower"),
-        "AlphaUpperNumericSequence" => numeric_spec("alpha_upper"),
-        "AlphaLowerNumericSequence" => numeric_spec("alpha_lower"),
-        "ChineseNumericSequence" => numeric_spec("chinese"),
-        "JapaneseNumericSequence" => numeric_spec("japanese"),
-        "KoreanNumericSequence" => numeric_spec("korean"),
-        // MN 112 "Enclosed sequences".
-        "CircledNumericSequence" => numeric_spec("circled"),
-        "ParenthesizedNumericSequence" => numeric_spec("parenthesized"),
-        "CJKCircledNumericSequence" => numeric_spec("cjk_circled"),
-        // MN 112 "Positional numeral systems (extended)".
-        "ThaiNumericSequence" => numeric_spec("thai"),
-        "DevanagariNumericSequence" => numeric_spec("devanagari"),
-        "BengaliNumericSequence" => numeric_spec("bengali"),
-        "KhmerNumericSequence" => numeric_spec("khmer"),
-        "LaoNumericSequence" => numeric_spec("lao"),
-        "MyanmarNumericSequence" => numeric_spec("myanmar"),
-        // The extended Arabic-Indic digits are a right-to-left sequence.
-        "ExtendedArabicNumericSequence" => (
-            "NumericSequence",
-            serde_json::json!({
-                "initial_value": 1, "increment": 1,
-                "format": "extended_arabic", "char_direction": "rtl"
-            }),
-        ),
-        // MN 112 "Letter-numeral traditions".
-        "ArmenianNumericSequence" => numeric_spec("armenian"),
-        "GeorgianNumericSequence" => numeric_spec("georgian"),
-        "EthiopicNumericSequence" => numeric_spec("ethiopic"),
-        // MN 112 "Ledger numerals": the counter form, then the
-        // financial-instrument form of the same numerals.
-        "ChineseLedgerNumericSequence" => numeric_spec("chinese_ledger"),
-        "ChineseLedgerFinancialNumericSequence" => numeric_spec("chinese_ledger_financial"),
-        "CyrillicUpperCharacterSequence" => {
-            char_sequence_spec(CYRILLIC_UPPER.iter().map(|s| s.to_string()).collect())
-        }
-        "CyrillicLowerCharacterSequence" => {
-            char_sequence_spec(CYRILLIC_LOWER.iter().map(|s| s.to_string()).collect())
-        }
-        "GreekUpperCharacterSequence" => {
-            char_sequence_spec(GREEK_UPPER.iter().map(|s| s.to_string()).collect())
-        }
-        "GreekLowerCharacterSequence" => {
-            char_sequence_spec(GREEK_LOWER.iter().map(|s| s.to_string()).collect())
-        }
-        "HebrewNumericSequence" => {
-            char_sequence_spec(HEBREW.iter().map(|s| s.to_string()).collect())
-        }
-        "KatakanaIrohaCharacterSequence" => {
-            char_sequence_spec(KATAKANA_IROHA.iter().map(|s| s.to_string()).collect())
-        }
-        "KatakanaCharacterSequence" => {
-            char_sequence_spec(KATAKANA.iter().map(|s| s.to_string()).collect())
-        }
-        "HangulCharacterSequence" => {
-            char_sequence_spec(HANGUL.iter().map(|s| s.to_string()).collect())
-        }
-        "ArabicAbjadCharacterSequence" => (
-            "CharacterSequence",
-            serde_json::json!({
-                "characters": ARABIC_ABJAD,
-                "expansion_rule": "prepend_prefix",
-                "char_direction": "rtl",
-            }),
-        ),
-        _ => return None,
-    };
+    let entry = builtins().sequences.get(name)?;
+    let instance_type = entry.get("type")?.as_str()?.to_string();
+    let properties = entry.get("properties")?.clone();
     Some(Instance {
         name: name.to_string(),
-        instance_type: instance_type.to_string(),
+        instance_type,
         properties,
     })
 }
