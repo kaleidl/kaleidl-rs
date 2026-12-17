@@ -135,6 +135,14 @@ fn clause_positions_match_the_assignment_numbers() {
         Some("clause_labeller".into())
     );
     assert_eq!(
+        result
+            .label_for(by_id(&tree, "scope"))
+            .unwrap()
+            .content_element
+            .as_deref(),
+        Some("scope")
+    );
+    assert_eq!(
         annex_a.labeller_id,
         Some("annex_labeller".into())
     );
@@ -347,6 +355,7 @@ fn a_manual_result_records_labels_by_identity_and_omits_idless_elements() {
             sequence_value: Some("1".into()),
             position: Some(1),
             labeller_id: Some("clause_labeller".into()),
+            content_element: Some("c1".into()),
         },
     );
     assert_eq!(result.len(), 1);
@@ -373,6 +382,7 @@ fn a_manual_result_records_labels_by_identity_and_omits_idless_elements() {
             sequence_value: None,
             position: Some(1),
             labeller_id: None,
+            content_element: None,
         },
     );
     assert_eq!(result.len(), 2);

@@ -21,6 +21,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   lists and each labeller's context, and exposes `context_name`,
   `contexts_with_parent`, `contexts_named`, `lookup_sequence`,
   `sequence_value`, `descendant_labeller` and `parent_labeller_name`.
+- `Label.content_element` carries the id of the labeled element (the
+  gem's `content_element`), beside the Result identity lookup.
 
 - MN 112 "Validation" is enforced by `load_yaml` and `load_lml`: a wrong
   schema or missing/extra keys, duplicate instance names, unknown model
