@@ -799,6 +799,9 @@ pub struct Label {
     /// The `id` property of the labeller that assigned the label (the
     /// gem's `labeller_id`); None when the labeller declares no id.
     pub labeller_id: Option<String>,
+    /// The id of the labeled content element (the gem's
+    /// `content_element`).
+    pub content_element: Option<String>,
 }
 
 /// A profile document cannot be parsed (the gem's ParseError).
@@ -2512,6 +2515,11 @@ impl Engine {
                 sequence_value: entry.raw_value.clone(),
                 position: entry.position,
                 labeller_id: entry.labeller_id.clone(),
+                content_element: if entry.element_id.is_empty() {
+                    None
+                } else {
+                    Some(entry.element_id.clone())
+                },
             };
             self.result
                 .add_for(entry.element_addr, &entry.element_id, label);
@@ -2525,6 +2533,11 @@ impl Engine {
                         sequence_value: entry.raw_value.clone(),
                         position: entry.position,
                         labeller_id: entry.labeller_id.clone(),
+                        content_element: if entry.element_id.is_empty() {
+                            None
+                        } else {
+                            Some(entry.element_id.clone())
+                        },
                     },
                 );
             }
