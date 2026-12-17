@@ -574,6 +574,25 @@ impl Profile {
         self.find_sequence(name)
     }
 
+    /// The LabelStyle instance the profile declares (the gem's
+    /// `Profile#style`), or None.
+    pub fn style(&self) -> Option<&Instance> {
+        self.instances
+            .iter()
+            .find(|instance| instance.instance_type == "LabelStyle")
+    }
+
+    /// The ContentElement instance `name` (the gem's `Profile#element`),
+    /// or None.
+    pub fn element(&self, name: &str) -> Option<&Instance> {
+        self.find_typed("ContentElement", name)
+    }
+
+    /// The Label instance `name` (the gem's `Profile#label`), or None.
+    pub fn label(&self, name: &str) -> Option<&Instance> {
+        self.find_typed("Label", name)
+    }
+
     /// The Labeller instance names in declaration order (the gem's
     /// `Profile#labeller_names`).
     pub fn labeller_names(&self) -> Vec<&str> {

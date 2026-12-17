@@ -14,6 +14,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   mixed ancestor join of metanorma-bsh#21.
 - The `%h` template placeholder: the element's hierarchical path, as
   carried in `Label.hierarchical`.
+- `Profile::style`, `Profile::element` and `Profile::label` typed lookups
+  (the gem's Profile tables over LabelStyle, ContentElement and Label
+  instances).
 
 - MN 112 "Validation" is enforced by `load_yaml` and `load_lml`: a wrong
   schema or missing/extra keys, duplicate instance names, unknown model
