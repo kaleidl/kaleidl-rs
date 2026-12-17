@@ -17,6 +17,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `Profile::style`, `Profile::element` and `Profile::label` typed lookups
   (the gem's Profile tables over LabelStyle, ContentElement and Label
   instances).
+- `Resolver` parity with the gem: it validates the LabelStyle reference
+  lists and each labeller's context, and exposes `context_name`,
+  `contexts_with_parent`, `contexts_named`, `lookup_sequence`,
+  `sequence_value`, `descendant_labeller` and `parent_labeller_name`.
 
 - MN 112 "Validation" is enforced by `load_yaml` and `load_lml`: a wrong
   schema or missing/extra keys, duplicate instance names, unknown model

@@ -1871,6 +1871,42 @@ pub struct Resolver {
 
 impl Resolver {
     pub fn new(profile: Profile) -> std::result::Result<Self, ResolutionError> {
+        if let Some(style) = profile.style() {
+            let mut missing: Vec<String> = Vec::new();
+            for reference in style.refs("labellers") {
+                let identifier = reference.strip_prefix("id:").unwrap_or(&reference);
+                if profile.labeller_by_id(identifier).is_none()
+                    && profile.labeller(&reference).is_none()
+                {
+                    missing.push(reference);
+                }
+            }
+            for reference in style.refs("contexts") {
+                if profile.context(&reference).is_none() {
+                    missing.push(reference);
+                }
+            }
+            for reference in style.refs("templates") {
+                if profile.template(&reference).is_none() {
+                    missing.push(reference);
+                }
+            }
+            for reference in style.refs("sequences") {
+                if profile.sequence(&reference).is_none()
+                    && builtin_sequence(&reference).is_none()
+                {
+                    missing.push(reference);
+                }
+            }
+            if !missing.is_empty() {
+                let style_name = style.prop_str("name").unwrap_or(&style.name);
+                return Err(ResolutionError(format!(
+                    "label style {:?} references undefined instances: {}",
+                    style_name,
+                    missing.join(", ")
+                )));
+            }
+        }
         let mut labellers_by_context: HashMap<String, HashMap<String, usize>> =
             HashMap::new();
         for (index, inst) in profile.instances.iter().enumerate() {
@@ -1884,6 +1920,12 @@ impl Resolver {
                     inst.name
                 )));
             }
+            if profile.context(&context).is_none() {
+                return Err(ResolutionError(format!(
+                    "labeller {:?} references undefined context {:?}",
+                    inst.name, context
+                )));
+            }
             let element_type = inst.prop_str("type").unwrap_or("").to_string();
             labellers_by_context
                 .entry(context)
@@ -1894,6 +1936,91 @@ impl Resolver {
             profile,
             labellers_by_context,
         })
+    }
+
+    /// The `name` attribute of the LabelContext instance `instance_name`
+    /// (the gem's `Resolver#context_name`), or None.
+    pub fn context_name(&self, instance_name: &str) -> Option<&str> {
+        self.profile.context(instance_name)?.prop_str("name")
+    }
+
+    /// Instance names of contexts whose `parent` is `instance_name`
+    /// (the gem's `Resolver#contexts_with_parent`).
+    pub fn contexts_with_parent(&self, instance_name: &str) -> Vec<String> {
+        self.profile
+            .context_names()
+            .into_iter()
+            .filter(|name| {
+                self.profile
+                    .context(name)
+                    .map(|context| context.ref_("parent") == instance_name)
+                    .unwrap_or(false)
+            })
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// Instance names of contexts whose `name` attribute is `etype`
+    /// (the gem's `Resolver#contexts_named`).
+    pub fn contexts_named(&self, etype: &str) -> Vec<String> {
+        self.profile
+            .context_names()
+            .into_iter()
+            .filter(|name| self.context_name(name) == Some(etype))
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// The declared or builtin sequence `name` (the gem's
+    /// `Resolver#lookup_sequence`).
+    pub fn lookup_sequence(&self, name: &str) -> Option<Instance> {
+        self.profile
+            .sequence(name)
+            .cloned()
+            .or_else(|| builtin_sequence(name))
+    }
+
+    /// The sequence value at a 1-based position for the sequence
+    /// reference `sequence_name` (the gem's `Resolver#sequence_value`);
+    /// None when the reference is blank, a Resolution error when the
+    /// sequence is undefined.
+    pub fn sequence_value(
+        &self,
+        sequence_name: &str,
+        position: usize,
+    ) -> std::result::Result<Option<String>, Error> {
+        if sequence_name.is_empty() {
+            return Ok(None);
+        }
+        let Some(sequence) = self.lookup_sequence(sequence_name) else {
+            return Err(Error::Resolution(ResolutionError(format!(
+                "undefined sequence: {sequence_name:?}"
+            ))));
+        };
+        let lookup = |name: &str| self.lookup_sequence(name);
+        crate::sequence_value(&sequence, position, Some(&lookup)).map(Some)
+    }
+
+    /// Whether `labeller_name` is a strict descendant of
+    /// `ancestor_name` in the labeller tree (the gem's
+    /// `Resolver#descendant_labeller?`).
+    pub fn descendant_labeller(&self, ancestor_name: &str, labeller_name: &str) -> bool {
+        labeller_name != ancestor_name
+            && self
+                .ancestor_chain(labeller_name)
+                .iter()
+                .any(|name| name == ancestor_name)
+    }
+
+    /// The parent labeller instance name of `labeller` (the gem's
+    /// `Resolver#parent_labeller_name`), or None.
+    pub fn parent_labeller_name(&self, labeller: &Instance) -> Option<String> {
+        let parent = labeller.ref_("parent");
+        if parent.is_empty() {
+            None
+        } else {
+            Some(parent)
+        }
     }
 
     /// The labeller bound to `context` (a context instance name) for

@@ -415,3 +415,85 @@ fn elements_add_children_and_iterate_depth_first() {
     assert_eq!(root.children.len(), 4);
     assert_eq!(root.iter().count(), 6);
 }
+
+#[test]
+fn resolver_validates_style_references_and_exposes_the_gem_accessors() {
+    use kaleidl::{Error, Resolver};
+    let instance = |name: &str, instance_type: &str, properties: serde_json::Value| Instance {
+        name: name.to_string(),
+        instance_type: instance_type.to_string(),
+        properties,
+    };
+    let missing_style = Profile {
+        instances: vec![
+            instance(
+                "S",
+                "LabelStyle",
+                serde_json::json!({"name": "S", "labellers": ["id:nope"]}),
+            ),
+            instance(
+                "DocumentContext",
+                "LabelContext",
+                serde_json::json!({"name": "document"}),
+            ),
+        ],
+    };
+    match Resolver::new(missing_style) {
+        Err(err) => assert!(
+            err.0.contains("references undefined instances: id:nope"),
+            "got {}",
+            err.0
+        ),
+        Ok(_) => panic!("undefined style labeller reference must fail"),
+    }
+    let missing_context = Profile {
+        instances: vec![instance(
+            "L",
+            "Labeller",
+            serde_json::json!({"id": "l", "context": {"ref": "NoSuch"}, "type": "clause"}),
+        )],
+    };
+    match Resolver::new(missing_context) {
+        Err(err) => assert!(err.0.contains("references undefined context"), "got {}", err.0),
+        Ok(_) => panic!("undefined labeller context must fail"),
+    }
+
+    let resolver = Resolver::new(read_profile("iso_iec_label_style.yaml")).expect("resolver");
+    assert_eq!(resolver.context_name("ClauseContext"), Some("clause"));
+    assert!(resolver
+        .contexts_with_parent("ClauseContext")
+        .iter()
+        .any(|name| name == "SubclauseContext"));
+    assert!(resolver
+        .contexts_named("clause")
+        .iter()
+        .any(|name| name == "ClauseContext"));
+    assert_eq!(
+        resolver
+            .lookup_sequence("DecimalNumericSequence")
+            .map(|i| i.name),
+        Some("DecimalNumericSequence".to_string())
+    );
+    assert_eq!(
+        resolver
+            .sequence_value("DecimalNumericSequence", 2)
+            .ok()
+            .flatten(),
+        Some("2".to_string())
+    );
+    assert_eq!(resolver.sequence_value("", 2).ok().flatten(), None);
+    assert!(matches!(
+        resolver.sequence_value("NoSuchSequence", 1),
+        Err(Error::Resolution(_))
+    ));
+    assert!(resolver.descendant_labeller("ClauseLabeller", "SubclauseLabeller"));
+    assert!(!resolver.descendant_labeller("SubclauseLabeller", "ClauseLabeller"));
+    let subclause = resolver
+        .profile()
+        .labeller("SubclauseLabeller")
+        .expect("subclause");
+    assert_eq!(
+        resolver.parent_labeller_name(subclause),
+        Some("ClauseLabeller".to_string())
+    );
+}
