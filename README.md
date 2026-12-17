@@ -76,6 +76,15 @@ worked documents: `gen_vectors`, `check_realization`, `coverage`.
 The same worked documents are run against every runtime on every change —
 the labels are identical across platforms.
 
+## Profile validation
+
+`load_profile` / `load_yaml` / `load_lml` enforce the MN 112 "Validation"
+clause: a realization is rejected at load for invalid syntax, a wrong or
+missing `schema` or required key, duplicate instance names, unknown model
+types, malformed or unresolved `{ref:}` references, YAML aliases or
+custom tags, and repeated mapping keys. Failures surface as `Error::Parse`
+for shape rejections or `Error::Resolution` for an undefined reference.
+
 ## Links
 
 - [Playground](https://www.kaleidl.org/playground) — try a profile in the browser
