@@ -1,7 +1,7 @@
 //! kaleidl: MN 112 labeling engine (Rust port of the Ruby kaleidl reference).
-//! Conformance contract: metanorma/ladl-testsuite.
+//! Conformance contract: kaleidl/kaleidl-testsuite.
 //!
-//! Faithful port of Ladl::Runtime::Engine: the element's label resolves
+//! Faithful port of Kaleidl::Runtime::Engine: the element's label resolves
 //! through the association chain (declared context first, then ancestors
 //! nearest-first; contexts that bind no labeller for the type are
 //! skipped — they scope but do not label), counters are scoped by the
