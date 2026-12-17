@@ -7,6 +7,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- The sealed LML grammar artifact accepts the lutaml-lml `isa Type;`
+  body statement form alongside the MN 112 headers; the LML loader maps
+  the body `isa` to the instance type (a header `< Type` takes
+  precedence, the last `isa` wins).
 - `Labeller.hierarchical_separator` (MN 112 "Hierarchical paths"): the
   separator written between this labeller's value and a descendant
   element's value when the hierarchical path extends it (default ".").
