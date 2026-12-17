@@ -8,7 +8,7 @@
 //! the gem fills those fields during the walk
 //! (`lib/kaleidl/runtime/engine.rb`).
 
-use kaleidl::{builtin_sequence, sequence_value, Element, Engine, Profile};
+use kaleidl::{builtin_sequence, sequence_value, Element, Engine, Instance, Profile};
 use std::collections::HashMap;
 
 fn parse_element(value: &serde_json::Value) -> Element {
@@ -196,6 +196,41 @@ fn labeller_by_id_round_trips_through_the_named_lookup() {
     // and sequences resolve only through their own accessors.
     assert!(profile.labeller("DocumentContext").is_none());
     assert!(profile.context("ClauseLabeller").is_none());
+}
+
+#[test]
+fn profile_style_element_and_label_tables_match_the_gem() {
+    let profile = read_profile("iso_iec_label_style.yaml");
+    assert_eq!(
+        profile.style().map(|instance| instance.name.as_str()),
+        Some("ISOIECLabelStyle")
+    );
+    assert!(profile.element("NoSuchElement").is_none());
+    assert!(profile.label("NoSuchLabel").is_none());
+
+    let empty = |name: &str, instance_type: &str| Instance {
+        name: name.to_string(),
+        instance_type: instance_type.to_string(),
+        properties: serde_json::json!({}),
+    };
+    let with_models = Profile {
+        instances: vec![
+            empty("S", "LabelStyle"),
+            empty("CE", "ContentElement"),
+            empty("L", "Label"),
+        ],
+    };
+    assert_eq!(with_models.style().map(|i| i.name.as_str()), Some("S"));
+    assert_eq!(
+        with_models.element("CE").map(|i| i.name.as_str()),
+        Some("CE")
+    );
+    assert_eq!(
+        with_models.label("L").map(|i| i.name.as_str()),
+        Some("L")
+    );
+    assert!(with_models.element("S").is_none());
+    assert!(with_models.label("CE").is_none());
 }
 
 #[test]
