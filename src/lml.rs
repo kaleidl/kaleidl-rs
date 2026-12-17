@@ -2,7 +2,7 @@
 //! through the sealed parsanol `lml` grammar artifact.
 //!
 //! Provenance: parsanol/grammars grammars/lml.parg, artifact
-//! sha256:2be6267c036caef844bb7abb7dd4f3d38613a9126647a1eb8c4b8cca4cfe2d4e,
+//! sha256:f393f86ee9962f2003d977998e49f38fbf42a6ead19712b0cf979c25fd1333a4,
 //! compiled with parsanol 1.5.26. The registry's corpus freezes the
 //! kaleidl golden fixtures. Re-vendor the artifact from parsanol/grammars
 //! when its seal changes — never hand-edit it here. The seal is a
@@ -28,7 +28,7 @@ pub const LML_ARTIFACT: &str = include_str!("lml-artifact.json");
 /// The artifact seal — the checksum the envelope carries; verified on
 /// every load by the parsanol runtime.
 pub const LML_ARTIFACT_CHECKSUM: &str =
-    "sha256:2be6267c036caef844bb7abb7dd4f3d38613a9126647a1eb8c4b8cca4cfe2d4e";
+    "sha256:f393f86ee9962f2003d977998e49f38fbf42a6ead19712b0cf979c25fd1333a4";
 
 /// LML loading failure: artifact verification, parse rejection, or a
 /// tree that does not carry the instance shape the mapper expects.
@@ -195,21 +195,29 @@ pub fn profile_from_lml_tree(tree: &Value) -> Result<Profile, LmlError> {
         } else {
             raw_name.to_string()
         };
-        let instance_type = span_value(inst, "type")?;
-        if name.is_empty() || instance_type.is_empty() {
-            return Err(LmlError::parse("LML parse tree: instance needs name and type"));
-        }
+        let mut isa_type: Option<String> = None;
         let mut properties = Map::new();
         for entry in items(inst.get("block")) {
+            if let Some(isa) = entry.get("isa") {
+                isa_type = Some(span_value(isa, "type")?.to_string());
+                continue;
+            }
             let Some(attr) = entry.get("attr") else {
                 continue;
             };
             let key = span_value(attr, "key")?;
             properties.insert(key.to_string(), map_value(attr)?);
         }
+        let instance_type = match span_value(inst, "type") {
+            Ok(instance_type) => instance_type.to_string(),
+            Err(_) => isa_type.unwrap_or_default(),
+        };
+        if name.is_empty() || instance_type.is_empty() {
+            return Err(LmlError::parse("LML parse tree: instance needs name and type"));
+        }
         instances.push(Instance {
             name,
-            instance_type: instance_type.to_string(),
+            instance_type,
             properties: Value::Object(properties),
         });
     }
@@ -357,6 +365,19 @@ mod tests {
     fn an_empty_document_yields_an_empty_profile() {
         let profile = load_lml("").expect("an empty document must load");
         assert!(profile.instances.is_empty());
+    }
+
+    #[test]
+    fn isa_body_statements_map_to_the_same_instance_type_as_the_header_form() {
+        let quoted = load_lml("instance \"Doc\" {\n  isa LabelContext;\n  name = \"document\"\n}")
+            .expect("quoted isa form must load");
+        assert_eq!(quoted.instances[0].instance_type, "LabelContext");
+        assert_eq!(quoted.instances[0].name, "Doc");
+        let bare = load_lml("instance Doc {\n  isa LabelContext\n  name = \"document\"\n}")
+            .expect("bare isa form must load");
+        assert_eq!(bare.instances[0].instance_type, "LabelContext");
+        assert_eq!(bare.instances[0].name, "Doc");
+        assert!(load_lml("instance \"Doc\" {\n  name = \"document\"\n}").is_err());
     }
 
     #[test]
