@@ -507,3 +507,23 @@ fn resolver_validates_style_references_and_exposes_the_gem_accessors() {
         Some("ClauseLabeller".to_string())
     );
 }
+
+#[test]
+fn engine_accepts_a_resolver_and_element_exposes_label_context() {
+    use kaleidl::Resolver;
+    let resolver = Resolver::new(read_profile("iso_iec_label_style.yaml")).expect("resolver");
+    let engine = Engine::new(resolver, HashMap::new()).expect("engine from resolver");
+    assert_eq!(
+        engine.resolved().profile().style().map(|i| i.name.as_str()),
+        Some("ISOIECLabelStyle")
+    );
+    let element = Element {
+        etype: "clause".into(),
+        id: "c1".into(),
+        context: Some("ClauseContext".into()),
+        definition: None,
+        number: None,
+        children: Vec::new(),
+    };
+    assert_eq!(element.label_context(), Some("ClauseContext"));
+}

@@ -659,6 +659,12 @@ impl Element {
         self
     }
 
+    /// The gem's `label_context` name for the declared association
+    /// (`Element::context`).
+    pub fn label_context(&self) -> Option<&str> {
+        self.context.as_deref()
+    }
+
     /// Depth-first enumeration of the subtree rooted at this element
     /// (the gem's `each`): the element itself first, then each child's
     /// subtree in order.
@@ -2133,13 +2139,32 @@ pub struct Engine {
     pub labels: HashMap<String, Label>,
 }
 
+/// What [`Engine::new`] accepts as its profile input: a loaded
+/// [`Profile`] (wrapped in a [`Resolver`] with validation) or an
+/// existing [`Resolver`] — the gem's Engine.new accepts either.
+pub trait IntoResolver {
+    fn into_resolver(self) -> std::result::Result<Resolver, ResolutionError>;
+}
+
+impl IntoResolver for Profile {
+    fn into_resolver(self) -> std::result::Result<Resolver, ResolutionError> {
+        Resolver::new(self)
+    }
+}
+
+impl IntoResolver for Resolver {
+    fn into_resolver(self) -> std::result::Result<Resolver, ResolutionError> {
+        Ok(self)
+    }
+}
+
 impl Engine {
-    pub fn new(
-        profile: Profile,
+    pub fn new<R: IntoResolver>(
+        profile: R,
         labels: HashMap<String, String>,
     ) -> std::result::Result<Self, Error> {
         Ok(Engine {
-            resolved: Resolver::new(profile)?,
+            resolved: profile.into_resolver()?,
             labels_input: labels,
             plan: Vec::new(),
             totals: HashMap::new(),
@@ -2147,6 +2172,11 @@ impl Engine {
             result: Result::new(),
             labels: HashMap::new(),
         })
+    }
+
+    /// The resolver indexing the profile (the gem's `resolved` reader).
+    pub fn resolved(&self) -> &Resolver {
+        &self.resolved
     }
 
     /// The output of the labeling run (the gem's `result` reader):
