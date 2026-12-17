@@ -26,6 +26,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `Engine::new` accepts a loaded `Profile` or an existing `Resolver`
   (`IntoResolver`), `Engine::resolved()` exposes the resolver, and
   `Element::label_context()` aliases the `context` field.
+- Built-in sequences, labeling formats and the default label vocabulary
+  load from the shared `builtins.json` SSOT (mn112-builtins/1) instead
+  of hard-coded tables; `builtin_sequence`, `format_number` and the
+  renderer's vocabulary read the configuration.
 
 - MN 112 "Validation" is enforced by `load_yaml` and `load_lml`: a wrong
   schema or missing/extra keys, duplicate instance names, unknown model
