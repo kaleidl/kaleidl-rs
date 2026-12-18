@@ -7,6 +7,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- The sealed LML grammar accepts negative integers (descending sequence
+  `increment`, negative condition thresholds), matching the pure-Ruby
+  parser; the artifact is re-vendored from parsanol/grammars
+  (`sha256:372daf421d08a663a0e987578ef1c80b8b0f44b7553a119aa27f568b7f89c583`).
 - The sealed LML grammar artifact accepts the lutaml-lml `isa Type;`
   body statement form alongside the MN 112 headers; the LML loader maps
   the body `isa` to the instance type (a header `< Type` takes
