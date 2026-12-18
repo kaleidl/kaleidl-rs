@@ -2074,14 +2074,21 @@ impl Engine {
         // MN 112 Labeller#hierarchical_separator: the separator written
         // after the parent entry's labeller value in the hierarchical
         // path (default "."). A lettered-part labeller declares " ".
-        let hierarchical_separator = parent
-            .and_then(|index| {
-                self.resolved
-                    .labeller(self.plan[index].labeller_index)
-                    .prop_str("hierarchical_separator")
-                    .map(str::to_string)
+        // This labeller's own `parent_separator` overrides it, so an
+        // asset can join "1-1" under a clause whose subclauses stay "1.1".
+        let hierarchical_separator = self
+            .resolved
+            .labeller(labeller_index)
+            .prop_str("parent_separator")
+            .or_else(|| {
+                parent.and_then(|index| {
+                    self.resolved
+                        .labeller(self.plan[index].labeller_index)
+                        .prop_str("hierarchical_separator")
+                })
             })
-            .unwrap_or_else(|| ".".to_string());
+            .unwrap_or(".")
+            .to_string();
         let labeller_name = self.resolved.labeller(labeller_index).name.clone();
         let labeller_id = self
             .resolved
