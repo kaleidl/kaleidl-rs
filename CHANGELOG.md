@@ -7,6 +7,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `Labeller.parent_separator`: the separator between the parent's
+  hierarchical path and this labeller's own value, overriding the
+  parent's `hierarchical_separator` (default unchanged). A figure
+  labeller declares `"-"` so that a subfigure chains from "1-1"
+  ("1-1-1") while subclauses stay "1.1".
 - The sealed LML grammar allows whitespace and comments around the
   `ref:` reference tokens (`ref : (Name)`), matching the pure-Ruby
   parser; the artifact is re-vendored from parsanol/grammars
