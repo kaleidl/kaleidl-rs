@@ -2,7 +2,7 @@
 //! through the sealed parsanol `lml` grammar artifact.
 //!
 //! Provenance: parsanol/grammars grammars/lml.parg, artifact
-//! sha256:372daf421d08a663a0e987578ef1c80b8b0f44b7553a119aa27f568b7f89c583,
+//! sha256:9ee1ece53ac8b405c6f21fa2c801a976ebcfefbbb46003a2ffbab5cb5d4c9048,
 //! compiled with parsanol 1.5.26. The registry's corpus freezes the
 //! kaleidl golden fixtures. Re-vendor the artifact from parsanol/grammars
 //! when its seal changes — never hand-edit it here. The seal is a
@@ -28,7 +28,7 @@ pub const LML_ARTIFACT: &str = include_str!("lml-artifact.json");
 /// The artifact seal — the checksum the envelope carries; verified on
 /// every load by the parsanol runtime.
 pub const LML_ARTIFACT_CHECKSUM: &str =
-    "sha256:372daf421d08a663a0e987578ef1c80b8b0f44b7553a119aa27f568b7f89c583";
+    "sha256:9ee1ece53ac8b405c6f21fa2c801a976ebcfefbbb46003a2ffbab5cb5d4c9048";
 
 /// LML loading failure: artifact verification, parse rejection, or a
 /// tree that does not carry the instance shape the mapper expects.
@@ -398,6 +398,17 @@ mod tests {
                 .get("condition")
                 .and_then(|condition| condition.get("threshold")),
             Some(&json!(-2))
+        );
+    }
+
+    #[test]
+    fn the_definition_shorthand_is_limited_to_definition() {
+        assert!(load_lml("instance A < LabelTemplate {\n  name \"x\"\n}").is_err());
+        let profile = load_lml("instance A < LabelTemplate {\n  definition = \"ordinary\"\n}")
+            .expect("definition = value must load");
+        assert_eq!(
+            profile.instances[0].properties.get("definition"),
+            Some(&json!("ordinary"))
         );
     }
 
