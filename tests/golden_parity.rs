@@ -142,6 +142,12 @@ const MIXED_JOIN: VectorSet = VectorSet {
     expected: "mixed-join-tree-labels.json",
     labels: None,
 };
+const PARENT_SEPARATOR: VectorSet = VectorSet {
+    profile: "parent_separator_label_style.yaml",
+    document: "parent-separator-tree.json",
+    expected: "parent-separator-tree-labels.json",
+    labels: None,
+};
 
 fn vectors_dir() -> String {
     format!("{}/vectors", env!("CARGO_MANIFEST_DIR"))
@@ -288,6 +294,11 @@ fn cldr_plurals_tree_matches_reference() {
 #[test]
 fn mixed_join_tree_matches_reference() {
     assert_set(&MIXED_JOIN);
+}
+
+#[test]
+fn parent_separator_tree_matches_reference() {
+    assert_set(&PARENT_SEPARATOR);
 }
 
 #[test]
