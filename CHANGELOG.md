@@ -7,6 +7,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- The sealed LML grammar allows whitespace and comments around the
+  `ref:` reference tokens (`ref : (Name)`), matching the pure-Ruby
+  parser; the artifact is re-vendored from parsanol/grammars
+  (`sha256:7d625758c84aee2c7357db189153961b60463e6bbb96d52124f1c88cf4883120`).
 - The sealed LML grammar accepts integer array items (`values = [1, -2]`),
   matching the pure-Ruby parser; the artifact is re-vendored from
   parsanol/grammars
