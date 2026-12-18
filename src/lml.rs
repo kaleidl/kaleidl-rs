@@ -2,7 +2,7 @@
 //! through the sealed parsanol `lml` grammar artifact.
 //!
 //! Provenance: parsanol/grammars grammars/lml.parg, artifact
-//! sha256:f393f86ee9962f2003d977998e49f38fbf42a6ead19712b0cf979c25fd1333a4,
+//! sha256:372daf421d08a663a0e987578ef1c80b8b0f44b7553a119aa27f568b7f89c583,
 //! compiled with parsanol 1.5.26. The registry's corpus freezes the
 //! kaleidl golden fixtures. Re-vendor the artifact from parsanol/grammars
 //! when its seal changes — never hand-edit it here. The seal is a
@@ -28,7 +28,7 @@ pub const LML_ARTIFACT: &str = include_str!("lml-artifact.json");
 /// The artifact seal — the checksum the envelope carries; verified on
 /// every load by the parsanol runtime.
 pub const LML_ARTIFACT_CHECKSUM: &str =
-    "sha256:f393f86ee9962f2003d977998e49f38fbf42a6ead19712b0cf979c25fd1333a4";
+    "sha256:372daf421d08a663a0e987578ef1c80b8b0f44b7553a119aa27f568b7f89c583";
 
 /// LML loading failure: artifact verification, parse rejection, or a
 /// tree that does not carry the instance shape the mapper expects.
@@ -378,6 +378,27 @@ mod tests {
         assert_eq!(bare.instances[0].instance_type, "LabelContext");
         assert_eq!(bare.instances[0].name, "Doc");
         assert!(load_lml("instance \"Doc\" {\n  name = \"document\"\n}").is_err());
+    }
+
+    #[test]
+    fn negative_integers_map_through_the_lml_loader() {
+        let profile = load_lml(
+            "instance S < NumericSequence {\n  definition = \"descending\"\n  increment = -1\n}",
+        )
+        .expect("the negative-increment profile must load");
+        let seq = &profile.instances[0];
+        assert_eq!(seq.properties.get("increment"), Some(&json!(-1)));
+        let threshold = load_lml(
+            "instance A < Labeller {\n  condition = {\n    type = \"element_count_gt\"\n    threshold = -2\n  }\n}",
+        )
+        .expect("the negative-threshold profile must load");
+        assert_eq!(
+            threshold.instances[0]
+                .properties
+                .get("condition")
+                .and_then(|condition| condition.get("threshold")),
+            Some(&json!(-2))
+        );
     }
 
     #[test]
