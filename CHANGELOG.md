@@ -7,6 +7,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- The sealed LML grammar accepts integer array items (`values = [1, -2]`),
+  matching the pure-Ruby parser; the artifact is re-vendored from
+  parsanol/grammars
+  (`sha256:da23b858e9fca5c71f1a949d25e6aa19e1d80625d380d7e14a60b2f58a14fa7e`).
 - The sealed LML grammar restricts the `definition` shorthand to the
   `definition` key and accepts `definition = "..."` as an ordinary
   assignment; the artifact is re-vendored from parsanol/grammars

@@ -98,6 +98,6 @@ fn the_amended_numerals_lml_profile_reproduces_the_yaml_vector_exactly() {
 fn the_artifact_seal_matches_the_published_snapshot() {
     assert_eq!(
         kaleidl::LML_ARTIFACT_CHECKSUM,
-        "sha256:9ee1ece53ac8b405c6f21fa2c801a976ebcfefbbb46003a2ffbab5cb5d4c9048"
+        "sha256:da23b858e9fca5c71f1a949d25e6aa19e1d80625d380d7e14a60b2f58a14fa7e"
     );
 }
