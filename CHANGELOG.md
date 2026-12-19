@@ -3,7 +3,12 @@
 All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.1.21] - 2026-12-19
+
+### Changed
+
+- Vectors at kaleidl-testsuite v0.1.9 (the `isa_syntax_label_style`
+  profile pair); CI pins `TESTSUITE_REF` v0.1.9.
 
 ### Added
 
