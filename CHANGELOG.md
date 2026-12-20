@@ -3,6 +3,18 @@
 All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+
+- The sealed LML grammar artifact is re-vendored from the parsanol/grammars
+  `ladl` flavor (the MN 112 LADL labeling-profile realization; the old
+  `lml` flavor name collided with LutaML): grammar `Ladl`, compiled with
+  parsanol 1.8.18.2, artifact
+  `sha256:96883b51d784aafc914a7cc1cfe0e5635382946a8ad27c972eb4370e5cb1d479`.
+  The LML tree mapper reads the `definition_text` body of definition prose
+  blocks and skips the comment captures the artifact now carries.
+
 ## [0.1.21] - 2026-12-19
 
 ### Changed

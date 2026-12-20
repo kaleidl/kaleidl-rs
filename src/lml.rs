@@ -1,9 +1,10 @@
 //! LML (LutaML) profile loading — the textual MN 112 realization —
-//! through the sealed parsanol `lml` grammar artifact.
+//! through the sealed parsanol `ladl` grammar artifact.
 //!
-//! Provenance: parsanol/grammars grammars/lml.parg, artifact
-//! sha256:7d625758c84aee2c7357db189153961b60463e6bbb96d52124f1c88cf4883120,
-//! compiled with parsanol 1.5.26. The registry's corpus freezes the
+//! Provenance: parsanol/grammars grammars/ladl.parg (the `ladl` flavor,
+//! the MN 112 LADL labeling-profile realization), artifact
+//! sha256:96883b51d784aafc914a7cc1cfe0e5635382946a8ad27c972eb4370e5cb1d479,
+//! compiled with parsanol 1.8.18.2. The registry's corpus freezes the
 //! kaleidl golden fixtures. Re-vendor the artifact from parsanol/grammars
 //! when its seal changes — never hand-edit it here. The seal is a
 //! raw-byte digest, so the artifact travels as a vendored file and
@@ -21,14 +22,14 @@ use serde_json::{json, Map, Value};
 
 use crate::{Instance, Profile};
 
-/// The sealed parsanol `lml` grammar artifact, byte-exact as baked by
+/// The sealed parsanol `ladl` grammar artifact, byte-exact as baked by
 /// parsanol/grammars.
 pub const LML_ARTIFACT: &str = include_str!("lml-artifact.json");
 
 /// The artifact seal — the checksum the envelope carries; verified on
 /// every load by the parsanol runtime.
 pub const LML_ARTIFACT_CHECKSUM: &str =
-    "sha256:7d625758c84aee2c7357db189153961b60463e6bbb96d52124f1c88cf4883120";
+    "sha256:96883b51d784aafc914a7cc1cfe0e5635382946a8ad27c972eb4370e5cb1d479";
 
 /// LML loading failure: artifact verification, parse rejection, or a
 /// tree that does not carry the instance shape the mapper expects.
@@ -147,9 +148,19 @@ fn map_value(node: &Value) -> Result<Value, LmlError> {
             "ref": span_value(reference, "symbol")?,
         }));
     }
-    if node.get("prose").is_some() {
-        // Free text inside braces: trim the braces and their padding.
-        let raw = span_value(node, "prose")?;
+    if let Some(prose) = node.get("prose") {
+        // Free text inside braces. The `ladl` artifact captures the body as
+        // `definition_text` inside the `prose` node; the older `lml` seal
+        // carried the braced span in `prose` itself — accept both.
+        let raw = if prose.get("value").is_some() {
+            span_value(node, "prose")?
+        } else {
+            prose
+                .get("definition_text")
+                .and_then(|text| text.get("value"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+        };
         let trimmed = raw.trim_start_matches(['{', ' ', '\n', '\r', '\t']);
         let trimmed = trimmed.trim_end_matches(|ch: char| ch == '}' || ch.is_whitespace());
         return Ok(Value::String(trimmed.to_string()));
@@ -157,6 +168,9 @@ fn map_value(node: &Value) -> Result<Value, LmlError> {
     if node.get("array").is_some() {
         let mut out = Vec::new();
         for item in items(node.get("array")) {
+            if item.get("comment_line").is_some() {
+                continue;
+            }
             out.push(map_value(item)?);
         }
         return Ok(Value::Array(out));
@@ -181,6 +195,11 @@ pub fn profile_from_lml_tree(tree: &Value) -> Result<Profile, LmlError> {
     let mut instances: Vec<Instance> = Vec::new();
     for node in items(Some(tree)) {
         let Some(inst) = node.get("instance") else {
+            // Comments are captured by the `ladl` artifact wherever `sp`
+            // appears; skip them at the instance spine.
+            if node.get("comment_line").is_some() {
+                continue;
+            }
             return Err(LmlError::parse("LML parse tree: expected an instance node"));
         };
         // The quoted-name header form (Type "Name") captures the name
@@ -277,7 +296,7 @@ mod tests {
     #[test]
     fn the_vendored_artifact_verifies_against_its_seal() {
         let artifact = PargArtifact::from_json(LML_ARTIFACT).expect("artifact must verify");
-        assert_eq!(artifact.grammar_name(), Some("Lml"));
+        assert_eq!(artifact.grammar_name(), Some("Ladl"));
         assert_eq!(artifact.shape(), Some("parsanol-tree/v2"));
         assert_eq!(artifact.checksum(), Some(LML_ARTIFACT_CHECKSUM));
         assert_eq!(artifact.entry_names(), vec!["main"]);
