@@ -5,6 +5,10 @@ edition = "2021"
 license = "MIT"
 description = "MN 112 labeling engine (Rust port of kaleidl)"
 repository = "https://github.com/kaleidl/kaleidl-rs"
+homepage = "https://www.kaleidl.org"
+documentation = "https://docs.rs/kaleidl"
+keywords = ["mn-112", "ladl", "labeling", "document", "standards"]
+categories = ["text-processing"]
 [dependencies]
 rhoella = "0.3.22"
 serde = { version = "1", features = ["derive"] }
