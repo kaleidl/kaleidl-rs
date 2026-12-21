@@ -1,5 +1,10 @@
 # kaleidl (Rust)
 
+[![ci](https://github.com/kaleidl/kaleidl-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/kaleidl/kaleidl-rs/actions/workflows/ci.yml)
+[![crates.io](https://img.shields.io/crates/v/kaleidl)](https://crates.io/crates/kaleidl)
+[![docs.rs](https://img.shields.io/docsrs/kaleidl)](https://docs.rs/kaleidl)
+[![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 Kaleidl computes every clause, annex, figure, table, note and list label
 of your document from one declarative profile: describe once how your
 document family counts, walk your content tree through the engine, and
@@ -67,6 +72,9 @@ fn main() {
     println!("{}", labels["general"].value);   // => 1.1
 }
 ```
+
+A runnable quickstart lives in [`examples/quickstart.rs`](examples/quickstart.rs)
+(`cargo run --example quickstart`).
 
 `value` is the label on the element; `reference` is how other elements
 cite it. Nested sections chain through their parents (`1.1`, `A.1.2`, …).
