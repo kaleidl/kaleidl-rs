@@ -3,6 +3,14 @@
 All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.23] - 2026-12-22
+
+### Changed
+
+- Version aligned to the fleet-wide 0.1.23 line (no functional change;
+  the LML profile serializer shipped in the TypeScript port and the Ruby
+  reference).
+
 ## [0.1.22] - 2026-12-20
 
 ### Changed
