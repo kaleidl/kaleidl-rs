@@ -36,6 +36,15 @@ derive identical instance data.
 diffs it against that tag (`TESTSUITE_REF` in `.github/workflows/ci.yml`).
 Never hand-edit it: re-vendor, and bump the pin deliberately.
 
+## Releases
+
+The fleet shares one version number across the core crate and the
+runtimes; the maintainer sets the number and bumps `Cargo.toml` in a PR
+together with the changelog entry. Publishing goes through the `release`
+workflow (`workflow_dispatch`), which publishes the crate version to
+crates.io via Trusted Publishing. Never publish by hand and never pick a
+version number unasked.
+
 ## Shared examples
 
 Profiles and worked documents live in
