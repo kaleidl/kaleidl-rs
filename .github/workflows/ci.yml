@@ -13,6 +13,13 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   # TESTSUITE_REF pins the published snapshot (kaleidl/kaleidl-testsuite
   # v0.1.9, the isa-syntax conformance profile).
@@ -37,6 +44,10 @@ jobs:
       - name: Verify the vendored vectors match the testsuite
         run: diff -r vectors kaleidl-testsuite/vectors
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
         env:
           RHOELLA_CLDR_DATA: ${{ github.workspace }}/rhoella-cldr/data

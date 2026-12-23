@@ -4,7 +4,9 @@
 //! the typed SequenceExhaustedError, and the extension-dispatching
 //! profile loader (both realizations derive the same instance data).
 
-use kaleidl::{condition_holds, load_profile, load_yaml, Element, Engine, Error, Instance, Profile};
+use kaleidl::{
+    condition_holds, load_profile, load_yaml, Element, Engine, Error, Instance, Profile,
+};
 use std::collections::HashMap;
 
 fn instance(name: &str, instance_type: &str, properties: serde_json::Value) -> Instance {
@@ -35,7 +37,11 @@ fn conditional_profile(conditions: &[serde_json::Value]) -> Profile {
     }
     refs.push(serde_json::json!({ "ref": "Fallback" }));
     let mut instances = vec![
-        instance("Ctx", "LabelContext", serde_json::json!({ "name": "notes" })),
+        instance(
+            "Ctx",
+            "LabelContext",
+            serde_json::json!({ "name": "notes" }),
+        ),
         instance(
             "NoteLabeller",
             "Labeller",
@@ -118,15 +124,31 @@ fn gt_and_lt_are_strict_and_the_first_true_condition_wins() {
 
 #[test]
 fn condition_holds_evaluates_the_three_count_types() {
-    let at = |kind: &str| {
-        serde_json::json!({ "type": kind, "threshold": 2 })
-    };
-    assert!(matches!(condition_holds(&at("element_count_gt"), 3), Ok(true)));
-    assert!(matches!(condition_holds(&at("element_count_gt"), 2), Ok(false)));
-    assert!(matches!(condition_holds(&at("element_count_eq"), 2), Ok(true)));
-    assert!(matches!(condition_holds(&at("element_count_eq"), 3), Ok(false)));
-    assert!(matches!(condition_holds(&at("element_count_lt"), 1), Ok(true)));
-    assert!(matches!(condition_holds(&at("element_count_lt"), 2), Ok(false)));
+    let at = |kind: &str| serde_json::json!({ "type": kind, "threshold": 2 });
+    assert!(matches!(
+        condition_holds(&at("element_count_gt"), 3),
+        Ok(true)
+    ));
+    assert!(matches!(
+        condition_holds(&at("element_count_gt"), 2),
+        Ok(false)
+    ));
+    assert!(matches!(
+        condition_holds(&at("element_count_eq"), 2),
+        Ok(true)
+    ));
+    assert!(matches!(
+        condition_holds(&at("element_count_eq"), 3),
+        Ok(false)
+    ));
+    assert!(matches!(
+        condition_holds(&at("element_count_lt"), 1),
+        Ok(true)
+    ));
+    assert!(matches!(
+        condition_holds(&at("element_count_lt"), 2),
+        Ok(false)
+    ));
 }
 
 #[test]
@@ -152,7 +174,11 @@ fn an_unknown_condition_type_raises_the_base_error() {
 fn an_exhausted_character_sequence_raises_sequence_exhausted() {
     let profile = Profile {
         instances: vec![
-            instance("Ctx", "LabelContext", serde_json::json!({ "name": "notes" })),
+            instance(
+                "Ctx",
+                "LabelContext",
+                serde_json::json!({ "name": "notes" }),
+            ),
             instance(
                 "Seq",
                 "CharacterSequence",
@@ -239,10 +265,9 @@ fn both_realizations_drive_the_engine_to_the_same_labels() {
 
 #[test]
 fn a_yaml_source_parses_through_load_yaml_and_a_broken_one_raises_parse() {
-    let profile = load_yaml(
-        "schema: mn112/1\ninstances:\n- name: S\n  type: LabelStyle\n  properties: {}\n",
-    )
-    .expect("the YAML source must load");
+    let profile =
+        load_yaml("schema: mn112/1\ninstances:\n- name: S\n  type: LabelStyle\n  properties: {}\n")
+            .expect("the YAML source must load");
     assert_eq!(profile.instances[0].name, "S");
     match load_yaml("{ broken: [") {
         Err(Error::Parse(_)) => {}

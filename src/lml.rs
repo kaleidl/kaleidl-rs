@@ -232,7 +232,9 @@ pub fn profile_from_lml_tree(tree: &Value) -> Result<Profile, LmlError> {
             Err(_) => isa_type.unwrap_or_default(),
         };
         if name.is_empty() || instance_type.is_empty() {
-            return Err(LmlError::parse("LML parse tree: instance needs name and type"));
+            return Err(LmlError::parse(
+                "LML parse tree: instance needs name and type",
+            ));
         }
         instances.push(Instance {
             name,
@@ -248,11 +250,10 @@ pub fn profile_from_lml_tree(tree: &Value) -> Result<Profile, LmlError> {
 /// names, known model types, well-formed references, and references
 /// that resolve to a declared instance or a built-in sequence.
 fn validate_lml_instances(instances: &[Instance]) -> Result<(), LmlError> {
-    crate::validate_instance_list(instances)
-        .map_err(|err| match err {
-            crate::Error::Resolution(error) => LmlError::resolution(format!("{}", error.0)),
-            other => LmlError::parse(other.to_string()),
-        })
+    crate::validate_instance_list(instances).map_err(|err| match err {
+        crate::Error::Resolution(error) => LmlError::resolution(error.0.to_string()),
+        other => LmlError::parse(other.to_string()),
+    })
 }
 
 /// Normalize profile-source line endings once at the input: CRLF
@@ -351,11 +352,7 @@ fn format_lml_value(value: &Value) -> Result<String, Error> {
             }
             format!("{{ {} }}", rendered.join(" "))
         }
-        Value::Null => {
-            return Err(Error::Other(
-                "cannot serialize null attribute".to_string(),
-            ))
-        }
+        Value::Null => return Err(Error::Other("cannot serialize null attribute".to_string())),
         Value::Bool(_) => {
             return Err(Error::Other(
                 "cannot serialize boolean attribute".to_string(),
@@ -455,10 +452,7 @@ mod tests {
         assert_eq!(labeller.ref_("context"), "Doc");
         assert_eq!(labeller.prop_str("type"), Some("clause"));
         assert_eq!(labeller.ref_("definition"), "one line");
-        assert_eq!(
-            labeller.properties.get("count"),
-            Some(&json!(3))
-        );
+        assert_eq!(labeller.properties.get("count"), Some(&json!(3)));
     }
 
     #[test]

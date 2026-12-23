@@ -24,10 +24,7 @@ fn rejects_a_wrong_schema_and_missing_or_extra_keys() {
         load_yaml("schema: mn112/2\ninstances: []\n"),
         "wrong schema",
     );
-    expect_parse(
-        load_yaml("instances: []\n"),
-        "missing schema",
-    );
+    expect_parse(load_yaml("instances: []\n"), "missing schema");
     expect_parse(
         yaml("- name: A\n  type: LabelStyle\n  extra: 1\n  properties: {}\n"),
         "instance with unknown key",
@@ -63,9 +60,7 @@ fn rejects_malformed_and_unresolved_references() {
         yaml("- name: A\n  type: LabelStyle\n  properties: {x: {ref: 3}}\n"),
         "ref non-string",
     );
-    match yaml(
-        "- name: A\n  type: LabelStyle\n  properties: {labellers: [{ref: Nowhere}]}\n",
-    ) {
+    match yaml("- name: A\n  type: LabelStyle\n  properties: {labellers: [{ref: Nowhere}]}\n") {
         Err(Error::Resolution(_)) => {}
         other => panic!("unresolved ref: expected ResolutionError, got {other:?}"),
     }

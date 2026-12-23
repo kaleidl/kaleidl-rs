@@ -61,7 +61,8 @@ fn russian_cardinal_plurals() {
 
 #[test]
 fn arabic_six_cldr_categories() {
-    let p = "{ $n -> [zero] 0-z [one] 1-o [two] 2-t [few] { $n }-f [many] { $n }-m *[other] { $n }-x }";
+    let p =
+        "{ $n -> [zero] 0-z [one] 1-o [two] 2-t [few] { $n }-f [many] { $n }-m *[other] { $n }-x }";
     assert_eq!(eval(p, "ar", "0"), "0-z");
     assert_eq!(eval(p, "ar", "1"), "1-o");
     assert_eq!(eval(p, "ar", "2"), "2-t");

@@ -35,5 +35,8 @@ fn main() {
 
     let labels = engine.result().labels_by_element_id();
     println!("{} | {}", labels["scope"].value, labels["scope"].reference);
-    println!("{} | {}", labels["general"].value, labels["general"].reference);
+    println!(
+        "{} | {}",
+        labels["general"].value, labels["general"].reference
+    );
 }
