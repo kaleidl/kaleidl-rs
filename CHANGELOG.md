@@ -3,6 +3,17 @@
 All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- `profile_to_lml` / `write_instance`: the LML serializer (the inverse of
+  `load_lml`) — canonical `instance Name < Type { ... }` headers,
+  `ref:(Name)` references, quoted strings, integers, arrays, inline blocks
+  and prose `definition` blocks. Serialization preserves property order
+  (`serde_json` `preserve_order`), matching kaleidl-ts `profileToLml` and
+  the pure-Ruby `Kaleidl::Profile#to_lml`.
+
 ## [0.1.25] - 2026-12-22
 
 ### Changed
