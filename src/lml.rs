@@ -20,7 +20,7 @@ use std::sync::OnceLock;
 use parsanol::PargArtifact;
 use serde_json::{json, Map, Value};
 
-use crate::{Instance, Profile};
+use crate::{Error, Instance, Profile};
 
 /// The sealed parsanol `ladl` grammar artifact, byte-exact as baked by
 /// parsanol/grammars.
@@ -287,6 +287,128 @@ pub fn load_lml_file(path: &str) -> Result<Profile, LmlError> {
     let source = std::fs::read_to_string(path)
         .map_err(|err| LmlError::parse(format!("cannot read {path}: {err}")))?;
     load_lml(&source)
+}
+
+/// Quote a string value: escape backslashes, quotes and the control
+/// whitespace the LML lexer understands.
+fn quote(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// A `{ref: Name}` mapping — the reference convention the mapper and
+/// the YAML loader produce — or None.
+fn ref_name(map: &Map<String, Value>) -> Option<&str> {
+    if map.len() == 1 {
+        if let Some(Value::String(name)) = map.get("ref") {
+            return Some(name);
+        }
+    }
+    None
+}
+
+/// Render one property value as LML.
+fn format_lml_value(value: &Value) -> Result<String, Error> {
+    Ok(match value {
+        Value::String(text) => quote(text),
+        Value::Number(number) => {
+            if let Some(integer) = number.as_i64() {
+                integer.to_string()
+            } else if let Some(integer) = number.as_u64() {
+                integer.to_string()
+            } else {
+                return Err(Error::Other(format!(
+                    "cannot serialize non-integer number {number}"
+                )));
+            }
+        }
+        Value::Array(items) => {
+            let mut rendered = Vec::with_capacity(items.len());
+            for item in items {
+                rendered.push(format_lml_value(item)?);
+            }
+            format!("[{}]", rendered.join(", "))
+        }
+        Value::Object(map) => {
+            if let Some(name) = ref_name(map) {
+                return Ok(format!("ref:({name})"));
+            }
+            let mut rendered = Vec::with_capacity(map.len());
+            for (key, nested) in map {
+                rendered.push(format!("{key} = {}", format_lml_value(nested)?));
+            }
+            format!("{{ {} }}", rendered.join(" "))
+        }
+        Value::Null => {
+            return Err(Error::Other(
+                "cannot serialize null attribute".to_string(),
+            ))
+        }
+        Value::Bool(_) => {
+            return Err(Error::Other(
+                "cannot serialize boolean attribute".to_string(),
+            ))
+        }
+    })
+}
+
+/// Serialize one profile instance to the canonical LML form: an
+/// `instance Name < Type { ... }` header, `ref:(Name)` references,
+/// quoted strings, bare integers, bracketed arrays and braced inline
+/// blocks; a multiline `definition` becomes a prose block. Mirrors
+/// kaleidl-ts `writeInstance` and pure-Ruby `Kaleidl::Lml::Writer`.
+pub fn write_instance(instance: &Instance) -> Result<String, Error> {
+    let mut lines = vec![format!(
+        "instance {} < {} {{",
+        instance.name, instance.instance_type
+    )];
+    match &instance.properties {
+        Value::Object(properties) => {
+            for (key, value) in properties {
+                if key == "definition" {
+                    if let Some(text) = value.as_str() {
+                        if text.contains('\n') {
+                            lines.push(format!("  definition {{\n{text}\n  }}"));
+                            continue;
+                        }
+                    }
+                }
+                lines.push(format!("  {key} = {}", format_lml_value(value)?));
+            }
+        }
+        Value::Null => {}
+        _ => {
+            return Err(Error::Other(format!(
+                "instance {} properties must be an object",
+                instance.name
+            )))
+        }
+    }
+    lines.push("}".to_string());
+    Ok(lines.join("\n"))
+}
+
+/// Serialize a loaded profile to the canonical LML document (the
+/// inverse of [`load_lml`]). Mirrors kaleidl-ts `profileToLml` and the
+/// pure-Ruby `Kaleidl::Profile#to_lml`.
+pub fn profile_to_lml(profile: &Profile) -> Result<String, Error> {
+    let mut rendered = Vec::with_capacity(profile.instances.len());
+    for instance in &profile.instances {
+        rendered.push(write_instance(instance)?);
+    }
+    Ok(format!("{}\n", rendered.join("\n\n")))
 }
 
 #[cfg(test)]
