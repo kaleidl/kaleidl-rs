@@ -16,6 +16,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Dependency floors raised: `rhoella` 0.3.63 and `parsanol` 1.8.20 (the
+  current published versions; the lock resolves them).
 - CI: `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`
   join `cargo test`; the tree is rustfmt-clean. Least-privilege
   `permissions`, per-PR concurrency and a serialized release group, plus a
