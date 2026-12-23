@@ -79,16 +79,17 @@ fn a_crlf_profile_yields_definition_values_without_carriage_returns() {
         .find(|i| i.name == "ClauseLabeller")
         .expect("labeller present");
     let definition = labeller.prop_str("definition").expect("definition present");
-    assert!(!definition.contains('\r'), "definition leaked a CR: {definition:?}");
+    assert!(
+        !definition.contains('\r'),
+        "definition leaked a CR: {definition:?}"
+    );
     assert_eq!(definition, "one line");
 }
 
 #[test]
 fn a_crlf_profile_labels_identically_to_its_lf_twin() {
-    let lf =
-        label_document(load_lml(&lf_source()).expect("the LF profile must load"));
-    let crlf =
-        label_document(load_lml(&crlf_source()).expect("the CRLF profile must load"));
+    let lf = label_document(load_lml(&lf_source()).expect("the LF profile must load"));
+    let crlf = label_document(load_lml(&crlf_source()).expect("the CRLF profile must load"));
     assert_eq!(crlf, lf);
 }
 
@@ -108,8 +109,7 @@ instances:
     definition: one line
 ";
     let lf = load_yaml(yaml_lf).expect("the LF YAML profile must load");
-    let crlf =
-        load_yaml(&yaml_lf.replace('\n', "\r\n")).expect("the CRLF YAML profile must load");
+    let crlf = load_yaml(&yaml_lf.replace('\n', "\r\n")).expect("the CRLF YAML profile must load");
     assert_eq!(crlf.instances, lf.instances);
     assert!(!crlf.instances[1]
         .prop_str("definition")

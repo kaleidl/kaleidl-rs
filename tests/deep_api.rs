@@ -46,11 +46,8 @@ fn read_profile(name: &str) -> Profile {
 /// travel together.
 fn golden_run() -> (Element, Engine) {
     let doc: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(format!(
-            "{}/documents/golden-tree.json",
-            vectors_dir()
-        ))
-        .expect("document vector"),
+        &std::fs::read_to_string(format!("{}/documents/golden-tree.json", vectors_dir()))
+            .expect("document vector"),
     )
     .expect("document parse");
     let tree = parse_element(&doc["root"]);
@@ -142,10 +139,7 @@ fn clause_positions_match_the_assignment_numbers() {
             .as_deref(),
         Some("scope")
     );
-    assert_eq!(
-        annex_a.labeller_id,
-        Some("annex_labeller".into())
-    );
+    assert_eq!(annex_a.labeller_id, Some("annex_labeller".into()));
     assert_eq!(
         result
             .label_for(by_id(&tree, "annex_a_intro"))
@@ -162,11 +156,17 @@ fn sequence_value_spot_checks_over_the_walk_and_the_registry() {
     // Annex sequence values come from the ISO style's upper-alpha
     // sequence (the vectors carry no roman-upper annex): A, then B.
     assert_eq!(
-        result.label_for(by_id(&tree, "annex_a")).unwrap().sequence_value,
+        result
+            .label_for(by_id(&tree, "annex_a"))
+            .unwrap()
+            .sequence_value,
         Some("A".into())
     );
     assert_eq!(
-        result.label_for(by_id(&tree, "annex_b")).unwrap().sequence_value,
+        result
+            .label_for(by_id(&tree, "annex_b"))
+            .unwrap()
+            .sequence_value,
         Some("B".into())
     );
     // A note without a numeric role still carries its position value.
@@ -233,10 +233,7 @@ fn profile_style_element_and_label_tables_match_the_gem() {
         with_models.element("CE").map(|i| i.name.as_str()),
         Some("CE")
     );
-    assert_eq!(
-        with_models.label("L").map(|i| i.name.as_str()),
-        Some("L")
-    );
+    assert_eq!(with_models.label("L").map(|i| i.name.as_str()), Some("L"));
     assert!(with_models.element("S").is_none());
     assert!(with_models.label("CE").is_none());
 }
@@ -244,7 +241,9 @@ fn profile_style_element_and_label_tables_match_the_gem() {
 #[test]
 fn profile_named_lookups_and_listings_resolve_over_the_instances_table() {
     let profile = read_profile("iso_iec_label_style.yaml");
-    let context = profile.context("DocumentContext").expect("document context");
+    let context = profile
+        .context("DocumentContext")
+        .expect("document context");
     assert_eq!(context.instance_type, "LabelContext");
     assert_eq!(context.prop_str("name"), Some("document"));
     let template = profile
@@ -260,7 +259,9 @@ fn profile_named_lookups_and_listings_resolve_over_the_instances_table() {
     assert!(profile.context_names().contains(&"DocumentContext"));
     assert!(profile.context_names().contains(&"AnnexContext"));
     assert!(profile.template_names().contains(&"ClauseLabelTemplate"));
-    assert!(profile.template_names().contains(&"AnnexGlobalLabelTemplate"));
+    assert!(profile
+        .template_names()
+        .contains(&"AnnexGlobalLabelTemplate"));
     // The ISO style references the builtin registry sequences but
     // declares none of them as instances.
     assert!(profile.sequence_names().is_empty());
@@ -295,7 +296,10 @@ fn result_iterates_in_document_order_and_resolves_by_element_identity() {
 
     // Walk order: the first labeled element is the scope clause, the
     // last is the second annex.
-    let references: Vec<&str> = result.iter().map(|label| label.reference.as_str()).collect();
+    let references: Vec<&str> = result
+        .iter()
+        .map(|label| label.reference.as_str())
+        .collect();
     assert_eq!(references.first(), Some(&"Clause 1"));
     assert_eq!(references.get(1), Some(&"1.1"));
     assert_eq!(references.last(), Some(&"Annex B"));
@@ -304,7 +308,10 @@ fn result_iterates_in_document_order_and_resolves_by_element_identity() {
     let scope = by_id(&tree, "scope");
     assert_eq!(result.local_for(scope), Some("1"));
     assert_eq!(result.global_for(scope), Some("Clause 1"));
-    assert_eq!(result.label_for(scope).map(|label| label.value.as_str()), Some("1"));
+    assert_eq!(
+        result.label_for(scope).map(|label| label.value.as_str()),
+        Some("1")
+    );
 
     // The document root binds no labeller for its type.
     assert_eq!(result.label_for(&tree), None);
@@ -464,7 +471,11 @@ fn resolver_validates_style_references_and_exposes_the_gem_accessors() {
         )],
     };
     match Resolver::new(missing_context) {
-        Err(err) => assert!(err.0.contains("references undefined context"), "got {}", err.0),
+        Err(err) => assert!(
+            err.0.contains("references undefined context"),
+            "got {}",
+            err.0
+        ),
         Ok(_) => panic!("undefined labeller context must fail"),
     }
 

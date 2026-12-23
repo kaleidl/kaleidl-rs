@@ -381,7 +381,11 @@ fn the_positional_systems_map_the_decimal_digits_through_their_zero() {
                 .chars()
                 .map(|c| zero + c.to_digit(10).unwrap())
                 .collect();
-            assert_eq!(code_points(&render(fmt, number as usize)), expected, "{fmt} {number}");
+            assert_eq!(
+                code_points(&render(fmt, number as usize)),
+                expected,
+                "{fmt} {number}"
+            );
         }
     }
 }

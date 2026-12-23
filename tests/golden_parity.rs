@@ -154,33 +154,23 @@ fn vectors_dir() -> String {
 }
 
 fn load_labels(name: &str) -> HashMap<String, String> {
-    let text = std::fs::read_to_string(format!(
-        "{}/documents/{}",
-        vectors_dir(),
-        name
-    ))
-    .expect("labels table");
+    let text = std::fs::read_to_string(format!("{}/documents/{}", vectors_dir(), name))
+        .expect("labels table");
     serde_json::from_str(&text).expect("labels parse")
 }
 
 fn assert_set(set: &VectorSet) {
     let vectors = vectors_dir();
-    let profile_text = std::fs::read_to_string(format!(
-        "{}/profiles/{}",
-        vectors, set.profile
-    ))
-    .expect("profile vector");
+    let profile_text = std::fs::read_to_string(format!("{}/profiles/{}", vectors, set.profile))
+        .expect("profile vector");
     let profile: Profile = serde_yaml::from_str(&profile_text).expect("profile parse");
     let doc: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(format!("{}/documents/{}", vectors, set.document))
             .expect("document vector"),
     )
     .expect("document parse");
-    let expected_text = std::fs::read_to_string(format!(
-        "{}/expected/{}",
-        vectors, set.expected
-    ))
-    .expect("expected vector");
+    let expected_text = std::fs::read_to_string(format!("{}/expected/{}", vectors, set.expected))
+        .expect("expected vector");
     let want: HashMap<String, ExpectedEntry> =
         serde_json::from_str(&expected_text).expect("expected parse");
 
@@ -304,23 +294,17 @@ fn parent_separator_tree_matches_reference() {
 #[test]
 fn iso_reference_rule() {
     let vectors = vectors_dir();
-    let profile_text = std::fs::read_to_string(format!(
-        "{}/profiles/iso_iec_label_style.yaml",
-        vectors
-    ))
-    .expect("profile vector");
+    let profile_text =
+        std::fs::read_to_string(format!("{}/profiles/iso_iec_label_style.yaml", vectors))
+            .expect("profile vector");
     let profile: Profile = serde_yaml::from_str(&profile_text).expect("profile parse");
     let doc: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(format!(
-            "{}/documents/golden-tree.json",
-            vectors
-        ))
-        .expect("document vector"),
+        &std::fs::read_to_string(format!("{}/documents/golden-tree.json", vectors))
+            .expect("document vector"),
     )
     .expect("document parse");
     let tree = parse_element(&doc["root"]);
-    let mut engine =
-        Engine::new(profile, HashMap::new()).expect("engine build");
+    let mut engine = Engine::new(profile, HashMap::new()).expect("engine build");
     engine.label(&tree).expect("label run");
     let labels: HashMap<String, Label> = engine.labels.clone();
     assert_eq!(labels["scope"].reference, "Clause 1");

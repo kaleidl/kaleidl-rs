@@ -14,6 +14,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (`serde_json` `preserve_order`), matching kaleidl-ts `profileToLml` and
   the pure-Ruby `Kaleidl::Profile#to_lml`.
 
+### Changed
+
+- CI: `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`
+  join `cargo test`; the tree is rustfmt-clean. Least-privilege
+  `permissions`, per-PR concurrency and a serialized release group, plus a
+  Dependabot config (github-actions + cargo).
+
 ## [0.1.25] - 2026-12-22
 
 ### Changed

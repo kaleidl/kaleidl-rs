@@ -43,8 +43,9 @@ fn walk(
 ) {
     let context = element["context"].as_str().map(str::to_string);
     let etype = element["type"].as_str().unwrap_or("");
-    let mut labeller_index =
-        context.as_deref().and_then(|c| resolver.labeller_index_for_context(c, etype));
+    let mut labeller_index = context
+        .as_deref()
+        .and_then(|c| resolver.labeller_index_for_context(c, etype));
     if labeller_index.is_none() {
         for declared in ancestors.iter().rev() {
             let Some(declared) = declared else { continue };
@@ -120,9 +121,7 @@ fn main() {
     documents.sort();
     let run_documents: Vec<&PathBuf> = documents
         .iter()
-        .filter(|path| {
-            path.file_name().and_then(|name| name.to_str()) != Some("labels-fr.json")
-        })
+        .filter(|path| path.file_name().and_then(|name| name.to_str()) != Some("labels-fr.json"))
         .collect();
 
     let resolver =
@@ -132,7 +131,10 @@ fn main() {
         let source = std::fs::read_to_string(document_path)
             .unwrap_or_else(|err| fail(&format!("cannot read {}: {err}", document_path.display())));
         let document: serde_json::Value = serde_json::from_str(&source).unwrap_or_else(|err| {
-            fail(&format!("document parse failed ({}): {err}", document_path.display()))
+            fail(&format!(
+                "document parse failed ({}): {err}",
+                document_path.display()
+            ))
         });
         let Some(root) = document.get("root") else {
             continue;
@@ -142,11 +144,7 @@ fn main() {
     }
 
     let profile_name = profile_path.rsplit('/').next().unwrap_or(profile_path);
-    println!(
-        "== {} (documents: {})",
-        profile_name,
-        run_documents.len()
-    );
+    println!("== {} (documents: {})", profile_name, run_documents.len());
     let mut names = profile.labeller_names();
     names.sort_unstable();
     report(&names, &used.labellers, "-- labellers");

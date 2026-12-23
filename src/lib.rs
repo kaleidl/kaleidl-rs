@@ -64,10 +64,7 @@ fn parse_failure(message: impl Into<String>) -> Error {
     Error::Parse(ParseError(message.into()))
 }
 
-fn mapping_get<'a>(
-    map: &'a serde_yaml::Mapping,
-    key: &str,
-) -> Option<&'a serde_yaml::Value> {
+fn mapping_get<'a>(map: &'a serde_yaml::Mapping, key: &str) -> Option<&'a serde_yaml::Value> {
     map.iter()
         .find(|(candidate, _)| candidate.as_str() == Some(key))
         .map(|(_, value)| value)
@@ -169,9 +166,8 @@ fn yaml_to_json(value: &serde_yaml::Value) -> std::result::Result<serde_json::Va
             } else if let Some(uint) = number.as_u64() {
                 Json::Number(uint.into())
             } else if let Some(float) = number.as_f64() {
-                let parsed = serde_json::Number::from_f64(float).ok_or_else(|| {
-                    parse_failure("non-finite number in profile")
-                })?;
+                let parsed = serde_json::Number::from_f64(float)
+                    .ok_or_else(|| parse_failure("non-finite number in profile"))?;
                 Json::Number(parsed)
             } else {
                 return Err(parse_failure("number out of range in profile"));
@@ -285,23 +281,14 @@ fn reject_yaml_aliases(source: &str) -> std::result::Result<(), Error> {
             if c == '*' {
                 let next_is_name = chars
                     .peek()
-                    .map(|next| {
-                        next.is_ascii_alphanumeric() || *next == '_' || *next == '-'
-                    })
+                    .map(|next| next.is_ascii_alphanumeric() || *next == '_' || *next == '-')
                     .unwrap_or(false);
                 let node_start = matches!(
                     prev_sig,
-                    None | Some(':')
-                        | Some('-')
-                        | Some('[')
-                        | Some('{')
-                        | Some(',')
-                        | Some('?')
+                    None | Some(':') | Some('-') | Some('[') | Some('{') | Some(',') | Some('?')
                 );
                 if next_is_name && node_start {
-                    return Err(parse_failure(
-                        "aliases are not allowed in a realization",
-                    ));
+                    return Err(parse_failure("aliases are not allowed in a realization"));
                 }
             }
             if (c == '|' || c == '>') && prev_sig == Some(':') {
@@ -328,9 +315,7 @@ pub(crate) fn validate_instance_list(instances: &[Instance]) -> std::result::Res
         std::collections::HashSet::with_capacity(instances.len());
     let mut repeated: Vec<&str> = Vec::new();
     for instance in instances {
-        if !seen.insert(instance.name.as_str())
-            && !repeated.contains(&instance.name.as_str())
-        {
+        if !seen.insert(instance.name.as_str()) && !repeated.contains(&instance.name.as_str()) {
             repeated.push(&instance.name);
         }
     }
@@ -352,15 +337,15 @@ pub(crate) fn validate_instance_list(instances: &[Instance]) -> std::result::Res
             )));
         }
     }
-    let declared: std::collections::HashSet<&str> =
-        instances.iter().map(|instance| instance.name.as_str()).collect();
+    let declared: std::collections::HashSet<&str> = instances
+        .iter()
+        .map(|instance| instance.name.as_str())
+        .collect();
     for instance in instances {
         let mut refs = Vec::new();
         collect_refs(&instance.properties, &instance.name, &mut refs)?;
         for reference in refs {
-            if declared.contains(reference.as_str())
-                || builtin_sequence(&reference).is_some()
-            {
+            if declared.contains(reference.as_str()) || builtin_sequence(&reference).is_some() {
                 continue;
             }
             return Err(Error::Resolution(ResolutionError(format!(
@@ -503,9 +488,7 @@ impl Profile {
     fn find_typed(&self, instance_type: &str, name: &str) -> Option<&Instance> {
         self.instances
             .iter()
-            .find(|instance| {
-                instance.instance_type == instance_type && instance.name == name
-            })
+            .find(|instance| instance.instance_type == instance_type && instance.name == name)
     }
 
     /// The first sequence instance named `name` — a NumericSequence or
@@ -535,12 +518,9 @@ impl Profile {
     /// The Labeller instance whose `id` property is `id` (the gem's
     /// `Profile#labeller_by_id`), or None.
     pub fn labeller_by_id(&self, id: &str) -> Option<&Instance> {
-        self.instances
-            .iter()
-            .find(|instance| {
-                instance.instance_type == "Labeller"
-                    && instance.prop_str("id") == Some(id)
-            })
+        self.instances.iter().find(|instance| {
+            instance.instance_type == "Labeller" && instance.prop_str("id") == Some(id)
+        })
     }
 
     /// The LabelContext instance `name` (the gem's `Profile#context`),
@@ -704,7 +684,11 @@ impl Result {
     /// port's Label carries no backref, so the element travels with
     /// the call. Identity is the element's address.
     pub fn add(&mut self, element: &Element, label: Label) {
-        self.insert(element as *const Element as usize, element.id.clone(), label);
+        self.insert(
+            element as *const Element as usize,
+            element.id.clone(),
+            label,
+        );
     }
 
     /// Engine-side insertion keyed by the element address captured
@@ -757,7 +741,8 @@ impl Result {
     /// The rendered global label for the given content element, or
     /// None (the gem's `global_for`).
     pub fn global_for(&self, element: &Element) -> Option<&str> {
-        self.label_for(element).map(|label| label.reference.as_str())
+        self.label_for(element)
+            .map(|label| label.reference.as_str())
     }
 
     /// Labels keyed by the content element id (the gem's
@@ -934,9 +919,7 @@ fn builtins() -> &'static Builtins {
             .map(|map| {
                 map.iter()
                     .filter_map(|(key, pattern)| {
-                        pattern
-                            .as_str()
-                            .map(|text| (key.clone(), text.to_string()))
+                        pattern.as_str().map(|text| (key.clone(), text.to_string()))
                     })
                     .collect()
             })
@@ -1105,7 +1088,10 @@ fn visit_refs(
 /// selector matches first, then the CLDR cardinal category of an
 /// integer value, then the `*` variant; a missing variable renders its
 /// own sigil literal.
-pub fn resolve_message(value: &str, bindings: &Bindings) -> std::result::Result<String, ResolutionError> {
+pub fn resolve_message(
+    value: &str,
+    bindings: &Bindings,
+) -> std::result::Result<String, ResolutionError> {
     let locale = bindings
         .labels
         .get("_locale")
@@ -1144,8 +1130,9 @@ pub fn render(pattern: &str, b: &Bindings) -> std::result::Result<String, Resolu
     let mut index = 0;
     while index < bytes.len() {
         if bytes[index] == b'%' {
-            if let Some((token, key)) =
-                TOKENS.iter().find(|(t, _)| pattern[index..].starts_with(*t))
+            if let Some((token, key)) = TOKENS
+                .iter()
+                .find(|(t, _)| pattern[index..].starts_with(*t))
             {
                 let value = match *key {
                     "n" => &b.n,
@@ -1278,9 +1265,7 @@ fn enclosed_number(
                     let code_point = base as u32 + (number as u64 - from) as u32;
                     return char::from_u32(code_point)
                         .map(|c| c.to_string())
-                        .ok_or_else(|| {
-                            Error::Other(format!("unknown labeling format: {fmt:?}"))
-                        });
+                        .ok_or_else(|| Error::Other(format!("unknown labeling format: {fmt:?}")));
                 }
             }
         }
@@ -1347,12 +1332,7 @@ fn east_asian(spec: &serde_json::Value, number: usize) -> String {
         if group == 0 {
             continue;
         }
-        let group_digits = [
-            group / 1000,
-            group / 100 % 10,
-            group / 10 % 10,
-            group % 10,
-        ];
+        let group_digits = [group / 1000, group / 100 % 10, group / 10 % 10, group % 10];
         for (position, &digit) in group_digits.iter().enumerate() {
             if digit == 0 {
                 if !out.is_empty() {
@@ -1642,9 +1622,7 @@ fn character_value(sequence: &Instance, position: usize) -> std::result::Result<
             pos + 1
         ))
         .into()),
-        Some(other) => Err(Error::Other(format!(
-            "unknown expansion_rule: {other:?}"
-        ))),
+        Some(other) => Err(Error::Other(format!("unknown expansion_rule: {other:?}"))),
     }
 }
 
@@ -1700,8 +1678,7 @@ impl Resolver {
                 }
             }
             for reference in style.refs("sequences") {
-                if profile.sequence(&reference).is_none()
-                    && builtin_sequence(&reference).is_none()
+                if profile.sequence(&reference).is_none() && builtin_sequence(&reference).is_none()
                 {
                     missing.push(reference);
                 }
@@ -1715,8 +1692,7 @@ impl Resolver {
                 )));
             }
         }
-        let mut labellers_by_context: HashMap<String, HashMap<String, usize>> =
-            HashMap::new();
+        let mut labellers_by_context: HashMap<String, HashMap<String, usize>> = HashMap::new();
         for (index, inst) in profile.instances.iter().enumerate() {
             if inst.instance_type != "Labeller" {
                 continue;
@@ -1895,7 +1871,10 @@ struct Frame<'e> {
 /// `element_count_eq` and `element_count_lt` over the threshold. An
 /// unknown condition type raises — as the reference does — since a
 /// silently-false condition would pick the wrong template.
-pub fn condition_holds(condition: &serde_json::Value, total: usize) -> std::result::Result<bool, Error> {
+pub fn condition_holds(
+    condition: &serde_json::Value,
+    total: usize,
+) -> std::result::Result<bool, Error> {
     let kind = condition.get("type").and_then(|v| v.as_str()).unwrap_or("");
     let threshold = condition
         .get("threshold")
@@ -2009,12 +1988,8 @@ impl Engine {
             entry: None,
         };
         if let Some((labeller_index, _context_name, carrier_element)) = own {
-            frame.entry = Some(self.plan_element(
-                element,
-                labeller_index,
-                carrier_element,
-                ancestors,
-            )?);
+            frame.entry =
+                Some(self.plan_element(element, labeller_index, carrier_element, ancestors)?);
         }
         ancestors.push(frame);
         for child in &element.children {
@@ -2030,8 +2005,9 @@ impl Engine {
         ancestors: &[Frame<'e>],
     ) -> Option<(usize, String, &'e Element)> {
         if let Some(context) = element.context.as_deref() {
-            if let Some(index) =
-                self.resolved.labeller_index_for_context(context, &element.etype)
+            if let Some(index) = self
+                .resolved
+                .labeller_index_for_context(context, &element.etype)
             {
                 return Some((index, context.to_string(), element));
             }
@@ -2040,8 +2016,9 @@ impl Engine {
             let Some(declared) = frame.declared else {
                 continue;
             };
-            if let Some(index) =
-                self.resolved.labeller_index_for_context(declared, &element.etype)
+            if let Some(index) = self
+                .resolved
+                .labeller_index_for_context(declared, &element.etype)
             {
                 return Some((index, declared.to_string(), frame.element));
             }
@@ -2150,14 +2127,16 @@ impl Engine {
         if parent_name.is_empty() {
             return Ok(None);
         }
-        let parent_index = self.resolved.profile.index_of(&parent_name).ok_or_else(
-            || {
+        let parent_index = self
+            .resolved
+            .profile
+            .index_of(&parent_name)
+            .ok_or_else(|| {
                 ResolutionError(format!(
                     "labeller {:?} references undefined parent labeller {:?}",
                     labeller.name, parent_name
                 ))
-            },
-        )?;
+            })?;
         let chain = self.resolved.ancestor_chain(&labeller.name);
         for frame in ancestors.iter().rev() {
             let Some(entry_index) = frame.entry else {
@@ -2280,7 +2259,11 @@ impl Engine {
         Ok(indices
             .iter()
             .find(|index| {
-                self.resolved.profile.instance(**index).condition().is_none()
+                self.resolved
+                    .profile
+                    .instance(**index)
+                    .condition()
+                    .is_none()
             })
             .or(indices.first())
             .copied())
@@ -2305,8 +2288,7 @@ impl Engine {
             let total = self.counts.get(&key).copied().unwrap_or(1);
             let labeller = self.resolved.labeller(labeller_index);
             let template_refs = labeller.refs("template");
-            let Some(local_template) = self.select_template(&template_refs, total)?
-            else {
+            let Some(local_template) = self.select_template(&template_refs, total)? else {
                 return Err(ResolutionError(format!(
                     "labeller {:?} has no label template",
                     labeller_name
@@ -2333,8 +2315,7 @@ impl Engine {
                 let global_template = self
                     .select_template(&global_refs, total)?
                     .expect("global templates non-empty");
-                let global_pattern =
-                    self.resolved.profile.instance(global_template).pattern();
+                let global_pattern = self.resolved.profile.instance(global_template).pattern();
                 let bindings = Bindings {
                     self_: Some(local.clone()),
                     ..bindings
