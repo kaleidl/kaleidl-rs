@@ -7,6 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `bench` bin (kaleidl/kaleidl-rs#78): times the testsuite vectors —
+  YAML realization load, LML realization load (the parsanol grammar),
+  `Engine::new` + `label` on a fresh engine, and the whole YAML / LML
+  paths — and prints one Markdown table of mean microseconds per run
+  (`bench [--iterations N] [--filter SUBSTRING]`, no extra
+  dependencies).
 - `profile_to_lml` / `write_instance`: the LML serializer (the inverse of
   `load_lml`) — canonical `instance Name < Type { ... }` headers,
   `ref:(Name)` references, quoted strings, integers, arrays, inline blocks
