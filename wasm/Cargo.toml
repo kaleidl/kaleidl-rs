@@ -1,0 +1,15 @@
+[package]
+name = "kaleidl-wasm"
+version = "0.1.25"
+edition = "2021"
+license = "MIT"
+description = "WebAssembly bindings for the kaleidl (MN 112) labeling engine"
+repository = "https://github.com/kaleidl/kaleidl-rs"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+kaleidl = { path = ".." }
+wasm-bindgen = "0.2"
+serde_json = { version = "1", features = ["preserve_order"] }

@@ -7,6 +7,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `wasm/` — the `kaleidl-wasm` crate (kaleidl/kaleidl-rs#79, first
+  step): wasm-bindgen bindings over the core — `version()`,
+  `label(profile, document_json, labels_json?)` returning the labels
+  map JSON keyed by element id (`{assignment, reference}`), and
+  `profile_to_lml(profile)` — with the profile source given as LML or
+  the YAML realization. The JSON helpers are plain Rust, tested natively
+  against the golden-tree and `-fr` vectors; CI builds the crate for
+  `wasm32-unknown-unknown`. The npm package, the site integration and
+  the testsuite fuzz runtime row follow.
 - `bench` bin (kaleidl/kaleidl-rs#78): times the testsuite vectors —
   YAML realization load, LML realization load (the parsanol grammar),
   `Engine::new` + `label` on a fresh engine, and the whole YAML / LML

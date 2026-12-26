@@ -9,6 +9,9 @@ homepage = "https://www.kaleidl.org"
 documentation = "https://docs.rs/kaleidl"
 keywords = ["mn-112", "ladl", "labeling", "document", "standards"]
 categories = ["text-processing"]
+# The WebAssembly bindings (wasm/) are a separate package, not published
+# with the core crate.
+exclude = ["wasm"]
 [dependencies]
 rhoella = "0.3.63"
 serde = { version = "1", features = ["derive"] }

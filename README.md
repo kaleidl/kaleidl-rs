@@ -93,6 +93,18 @@ types, malformed or unresolved `{ref:}` references, YAML aliases or
 custom tags, and repeated mapping keys. Failures surface as `Error::Parse`
 for shape rejections or `Error::Resolution` for an undefined reference.
 
+## WebAssembly
+
+`wasm/` is the `kaleidl-wasm` crate: wasm-bindgen bindings over the same
+core, JSON in and JSON out in the testsuite vectors' shapes. `label(profile,
+document_json, labels_json?)` returns the labels map keyed by element id
+(`assignment` and `reference`), `profile_to_lml(profile)` the canonical
+LML realization, `version()` the core version; the profile source is LML
+or the YAML realization. Build with
+`cargo build --manifest-path wasm/Cargo.toml --release --target wasm32-unknown-unknown`;
+`cargo test --manifest-path wasm/Cargo.toml` runs the JSON helpers
+natively against the golden vectors.
+
 ## Links
 
 - [Playground](https://www.kaleidl.org/playground) — try a profile in the browser
