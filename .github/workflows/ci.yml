@@ -74,3 +74,16 @@ jobs:
         env:
           RHOELLA_CLDR_DATA: ${{ github.workspace }}/rhoella-cldr/data
       - run: cargo build --manifest-path wasm/Cargo.toml --release --target wasm32-unknown-unknown
+      # The npm package: wasm-bindgen-cli must match the wasm-bindgen
+      # crate version the lock resolved (the build above wrote the lock).
+      - name: Install wasm-bindgen-cli (the lock's wasm-bindgen version)
+        run: |
+          version=$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/version = "/, ""); gsub(/"/, ""); print; exit}' wasm/Cargo.lock)
+          echo "wasm-bindgen $version"
+          cargo install wasm-bindgen-cli --version "$version" --locked
+      - name: Generate the npm package (wasm/pkg)
+        run: wasm-bindgen --target web --out-dir wasm/pkg wasm/target/wasm32-unknown-unknown/release/kaleidl_wasm.wasm
+      - uses: actions/upload-artifact@v7
+        with:
+          name: kaleidl-wasm-pkg
+          path: wasm/pkg/
