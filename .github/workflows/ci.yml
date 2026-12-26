@@ -51,3 +51,26 @@ jobs:
       - run: cargo test
         env:
           RHOELLA_CLDR_DATA: ${{ github.workspace }}/rhoella-cldr/data
+
+  # The WebAssembly bindings (wasm/, kaleidl/kaleidl-rs#79): the crate
+  # compiles for wasm32-unknown-unknown, and its JSON helpers (the same
+  # surface the browser calls) run the golden vectors natively.
+  wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check out the rhoella-cldr data package (the CLDR plural tables)
+        uses: actions/checkout@v7
+        with:
+          repository: rhoella/rhoella-cldr
+          path: rhoella-cldr
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: rustfmt, clippy
+      - run: cargo fmt --manifest-path wasm/Cargo.toml --check
+      - run: cargo clippy --manifest-path wasm/Cargo.toml --all-targets -- -D warnings
+      - run: cargo test --manifest-path wasm/Cargo.toml
+        env:
+          RHOELLA_CLDR_DATA: ${{ github.workspace }}/rhoella-cldr/data
+      - run: cargo build --manifest-path wasm/Cargo.toml --release --target wasm32-unknown-unknown
