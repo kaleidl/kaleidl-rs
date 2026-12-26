@@ -15,7 +15,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the YAML realization. The JSON helpers are plain Rust, tested natively
   against the golden-tree and `-fr` vectors; CI builds the crate for
   `wasm32-unknown-unknown`. The npm package, the site integration and
-  the testsuite fuzz runtime row follow.
+  the testsuite fuzz runtime row follow. The CI `wasm` job also
+  generates the npm package (wasm-bindgen `--target web` → `wasm/pkg/`,
+  artifact `kaleidl-wasm-pkg`; see `wasm/README.md`).
 - `bench` bin (kaleidl/kaleidl-rs#78): times the testsuite vectors —
   YAML realization load, LML realization load (the parsanol grammar),
   `Engine::new` + `label` on a fresh engine, and the whole YAML / LML
