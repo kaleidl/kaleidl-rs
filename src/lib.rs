@@ -2797,6 +2797,7 @@ impl Engine {
             let mut moved = !parent_same;
             let mut new_position = self.plan[i].position;
             let mut new_raw: Option<String> = None;
+            let mut raw_moved = false;
             if self.plan[i].position.is_some() {
                 let position = increment_counter_key(
                     &mut self.counts,
@@ -2813,6 +2814,7 @@ impl Engine {
                         .labeller(self.plan[i].labeller_index)
                         .ref_("sequence");
                     new_raw = self.sequence_raw(&sequence_ref, position)?;
+                    raw_moved = true;
                 }
             } else if let Some(number) = self.plan[i].raw_value.as_deref() {
                 take_explicit_key(
@@ -2825,19 +2827,21 @@ impl Engine {
             if !moved {
                 continue;
             }
+            // The parent path as it stands now — None included, which a
+            // moved entry must take too.
             let new_parent_hier = if parent_same {
-                None
+                self.plan[i].parent_hier.clone()
             } else {
                 self.plan[i]
                     .parent_entry
                     .and_then(|pi| self.plan[pi].hierarchical.clone())
             };
             let entry = &mut self.plan[i];
-            if let Some(parent) = new_parent_hier {
-                entry.parent_hier = Some(parent);
-            }
+            entry.parent_hier = new_parent_hier;
             entry.position = new_position;
-            entry.raw_value = new_raw;
+            if raw_moved {
+                entry.raw_value = new_raw;
+            }
             entry.hierarchical =
                 join_hierarchical(&entry.parent_hier, &entry.raw_value, &entry.separator);
             *flag = true;
