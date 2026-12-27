@@ -59,6 +59,25 @@ fn load_profile_source(source: &str) -> Result<kaleidl::Profile, String> {
     }
 }
 
+/// The tree a document JSON carries: `{ "root": element }` or a bare
+/// element.
+fn parse_document(document_json: &str) -> Result<kaleidl::Element, String> {
+    let document: serde_json::Value = serde_json::from_str(document_json)
+        .map_err(|err| format!("document parse failed: {err}"))?;
+    let root = document.get("root").unwrap_or(&document);
+    Ok(parse_element(root))
+}
+
+/// The optional host label catalog JSON.
+fn parse_labels(labels_json: Option<&str>) -> Result<HashMap<String, String>, String> {
+    match labels_json {
+        Some(text) if !text.is_empty() => {
+            serde_json::from_str(text).map_err(|err| format!("labels parse failed: {err}"))
+        }
+        _ => Ok(HashMap::new()),
+    }
+}
+
 /// Labels the document and hands the tree and the result to `f` while
 /// the tree is still in place — `Result::label_for` matches elements by
 /// address, so the tree must not move before the lookup.
@@ -68,16 +87,8 @@ fn with_labeled<T>(
     labels_json: Option<&str>,
     f: impl FnOnce(&kaleidl::Element, &kaleidl::Result) -> T,
 ) -> Result<T, String> {
-    let document: serde_json::Value = serde_json::from_str(document_json)
-        .map_err(|err| format!("document parse failed: {err}"))?;
-    let root = document.get("root").unwrap_or(&document);
-    let tree = parse_element(root);
-    let labels: HashMap<String, String> = match labels_json {
-        Some(text) if !text.is_empty() => {
-            serde_json::from_str(text).map_err(|err| format!("labels parse failed: {err}"))?
-        }
-        _ => HashMap::new(),
-    };
+    let tree = parse_document(document_json)?;
+    let labels = parse_labels(labels_json)?;
     let mut engine = kaleidl::Engine::new(profile, labels).map_err(|err| err.to_string())?;
     engine.label(&tree).map_err(|err| err.to_string())?;
     Ok(f(&tree, engine.result()))
@@ -213,6 +224,64 @@ pub fn manifest(
     manifest_json(profile, document_json, labels_json.as_deref()).map_err(js_error)
 }
 
+fn session_new(
+    compiled: &str,
+    document_json: &str,
+    labels_json: Option<&str>,
+) -> Result<kaleidl::Session, String> {
+    let profile = load_compiled(compiled)?;
+    let tree = parse_document(document_json)?;
+    let labels = parse_labels(labels_json)?;
+    kaleidl::Session::label(profile, labels, tree).map_err(|err| err.to_string())
+}
+
+/// A stateful labeling session (kaleidl/kaleidl-rs#91): labels a
+/// document once from a compiled profile, then [`Session::relabel`]
+/// splices a replacement subtree in — the core's `Session` (an `Engine`
+/// whose tree stays alive), so the browser relabels a changed subtree
+/// without re-walking the whole document.
+#[wasm_bindgen]
+pub struct Session {
+    inner: kaleidl::Session,
+}
+
+#[wasm_bindgen]
+impl Session {
+    /// Labels the document from a compiled profile (see
+    /// [`compile_profile`]); [`Session::relabel`] then edits that
+    /// labeling.
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        compiled: &str,
+        document_json: &str,
+        labels_json: Option<String>,
+    ) -> Result<Session, JsValue> {
+        session_new(compiled, document_json, labels_json.as_deref())
+            .map(|inner| Session { inner })
+            .map_err(js_error)
+    }
+
+    /// Relabels the subtree at `path` (a child-index path from the tree
+    /// root) with the new subtree JSON; returns the manifest JSON of
+    /// the edited document (the shape [`manifest`] returns). Equal to a
+    /// full [`manifest`] of the edited tree; the edit is remembered for
+    /// the next relabel.
+    pub fn relabel(&mut self, path: &[u32], subtree_json: &str) -> Result<String, JsValue> {
+        let subtree: serde_json::Value = serde_json::from_str(subtree_json)
+            .map_err(|err| js_error(format!("subtree parse failed: {err}")))?;
+        let path: Vec<usize> = path.iter().map(|&index| index as usize).collect();
+        self.inner
+            .relabel(&path, parse_element(&subtree))
+            .map_err(|err| js_error(err.to_string()))?;
+        Ok(self.inner.result().manifest_json())
+    }
+
+    /// The manifest JSON of the document as last labeled or relabeled.
+    pub fn manifest(&self) -> String {
+        self.inner.result().manifest_json()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -321,6 +390,49 @@ mod tests {
             None
         )
         .is_err());
+    }
+
+    #[test]
+    fn a_session_relabels_a_subtree_to_the_full_labeling() {
+        let profile = read(&format!("{}/profiles/iso_iec_label_style.lml", vectors()));
+        let document = read(&format!("{}/documents/golden-tree.json", vectors()));
+        let compiled = compile_profile_json(&profile).expect("compiles");
+        let mut edited: serde_json::Value = serde_json::from_str(&document).unwrap();
+        let added = serde_json::json!({
+            "type": "clause",
+            "id": "added_clause",
+            "context": "ClauseContext",
+            "children": [{ "type": "figure", "id": "added_figure" }]
+        });
+        let annex_index = edited["root"]["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|child| child["id"] == "annex_a")
+            .expect("annex_a child");
+        let mut annex = edited["root"]["children"][annex_index].clone();
+        annex["children"].as_array_mut().unwrap().push(added);
+        edited["root"]["children"][annex_index] = annex.clone();
+
+        let source = load_profile_source(&profile).expect("loads");
+        let mut session = session_new(&compiled, &document, None).expect("session");
+        assert_eq!(
+            session.result().manifest_json(),
+            manifest_json(source, &document, None).expect("full manifest")
+        );
+        session
+            .relabel(&[annex_index], parse_element(&annex))
+            .expect("relabel");
+        let source = load_profile_source(&profile).expect("loads");
+        let full = manifest_json(source, &edited.to_string(), None).expect("full manifest");
+        assert_eq!(session.result().manifest_json(), full);
+
+        // The relabel path is validated like the core's.
+        let err = match session.relabel(&[99], parse_element(&annex)) {
+            Ok(_) => panic!("an out-of-range path must fail"),
+            Err(err) => err,
+        };
+        assert!(err.to_string().contains("not in the labeled tree"));
     }
 
     #[test]

@@ -298,3 +298,58 @@ fn checkpoint_exposes_the_plan_paths_and_counters() {
     assert_eq!(checkpoint.context_at(&[0]), Some("ClauseContext"));
     assert_eq!(checkpoint.context_at(&[99]), None);
 }
+
+#[test]
+fn a_session_keeps_the_tree_alive_across_relabels() {
+    use kaleidl::Session;
+    let set = &SETS[0];
+    let profile = profile_of(set);
+    let document = document_of(set);
+    let root_json = &document["root"];
+    let mut prefix = Vec::new();
+    let mut paths = Vec::new();
+    all_paths(root_json, &mut prefix, &mut paths);
+    for path in &paths {
+        for kind in 0..3 {
+            let replaced = mutate(json_at(root_json, path), kind);
+            let mut edited_root = root_json.clone();
+            replace_at(&mut edited_root, path, replaced.clone());
+            let mut full = Engine::new(profile.clone(), HashMap::new()).expect("engine");
+            full.label(&parse_element(&edited_root))
+                .expect("full label");
+            let mut session =
+                Session::label(profile.clone(), HashMap::new(), parse_element(root_json))
+                    .expect("session label");
+            session
+                .relabel(path, parse_element(&replaced))
+                .expect("session relabel");
+            assert_same_result(session.result(), full.result(), "session");
+            if kind != 2 {
+                let replaced_twice = mutate(json_at(&edited_root, path), (kind + 1) % 2);
+                let mut edited_twice = edited_root.clone();
+                replace_at(&mut edited_twice, path, replaced_twice.clone());
+                let mut full_twice = Engine::new(profile.clone(), HashMap::new()).expect("engine");
+                full_twice
+                    .label(&parse_element(&edited_twice))
+                    .expect("full label");
+                session
+                    .relabel(path, parse_element(&replaced_twice))
+                    .expect("relabel twice");
+                assert_same_result(session.result(), full_twice.result(), "session chained");
+            }
+        }
+    }
+}
+
+fn assert_same_result(got: &kaleidl::Result, want: &kaleidl::Result, context: &str) {
+    assert_eq!(
+        got.iter().collect::<Vec<_>>(),
+        want.iter().collect::<Vec<_>>(),
+        "result entries differ: {context}"
+    );
+    assert_eq!(
+        got.manifest(),
+        want.manifest(),
+        "manifest differs: {context}"
+    );
+}

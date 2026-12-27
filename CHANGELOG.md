@@ -7,6 +7,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Stateful relabel sessions (kaleidl/kaleidl-rs#91): the core `Session`
+  (`Session::label(profile, labels, tree)`, `Session::relabel(path,
+  subtree)`, `result()`, `tree()`) owns the labeled tree so the
+  address-keyed plan and snapshot stay valid across relabels — a caller
+  never has to keep the Rust tree alive itself. The wasm crate exports
+  the same as a `Session` class (`new Session(compiled, documentJson,
+  labelsJson)`, `relabel(path, subtreeJson)` returning the edited
+  document's manifest JSON, `manifest()`), so a browser relabels a
+  changed subtree without re-walking the document.
 - Profile lint (kaleidl/kaleidl-rs#101): `kaleidl::lint(&profile)` /
   `Profile::lint()` return the findings a reviewer wants before a profile
   ships, computed from the profile alone — `unreachable_instance` (an
