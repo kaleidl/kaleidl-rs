@@ -5,6 +5,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- The parsed label catalog is shared per engine (kaleidl/kaleidl-rs#96):
+  `{key}` tokens resolved the catalog per token per element before, which
+  rebuilt and re-parsed the whole vocabulary every time — the engine now
+  parses it once on first use (`Engine::catalog`) and every render shares
+  it, across `label` calls; `render` and `resolve_message` parse once per
+  call. The `bench` bin on the ISO/IEC golden tree: 264 → 186 µs engine +
+  label (−30 %); on the 157-element i18n-sota tree 1176–1348 → 764–847 µs
+  (−38 %), on a loaded machine. The TypeScript port carries the same
+  memoization of its catalog bundle.
+
 ### Added
 
 - Incremental relabel (kaleidl/kaleidl-rs#91, core): `Engine::relabel(path,
