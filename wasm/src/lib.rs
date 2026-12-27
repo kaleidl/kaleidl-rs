@@ -86,21 +86,26 @@ fn label_json(
     document_json: &str,
     labels_json: Option<&str>,
 ) -> Result<String, String> {
-    with_labeled(profile_source, document_json, labels_json, |tree, result| {
-        let mut out = serde_json::Map::new();
-        for element in tree.iter() {
-            if element.id.is_empty() {
-                continue;
-            }
-            if let Some(label) = result.label_for(element) {
-                out.insert(
+    with_labeled(
+        profile_source,
+        document_json,
+        labels_json,
+        |tree, result| {
+            let mut out = serde_json::Map::new();
+            for element in tree.iter() {
+                if element.id.is_empty() {
+                    continue;
+                }
+                if let Some(label) = result.label_for(element) {
+                    out.insert(
                     element.id.clone(),
                     serde_json::json!({ "assignment": label.value, "reference": label.reference }),
                 );
+                }
             }
-        }
-        serde_json::to_string(&serde_json::Value::Object(out)).map_err(|err| err.to_string())
-    })?
+            serde_json::to_string(&serde_json::Value::Object(out)).map_err(|err| err.to_string())
+        },
+    )?
 }
 
 fn manifest_json(
