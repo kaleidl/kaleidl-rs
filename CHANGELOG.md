@@ -7,6 +7,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- A `relabel` bin (kaleidl/kaleidl-rs#91): the differential fuzzer's
+  `rs` row for `tools/fuzz.sh --relabel` — labels the document, applies
+  the fuzzer's deterministic edit (the root's first child plus one
+  appended copy of its first child), relabels through `Session::relabel`
+  and exits 1 when the result drifts from a full `label` of the edited
+  tree; prints the edited document's labels map (or its manifest with
+  `--manifest`).
 - Stateful relabel sessions (kaleidl/kaleidl-rs#91): the core `Session`
   (`Session::label(profile, labels, tree)`, `Session::relabel(path,
   subtree)`, `result()`, `tree()`) owns the labeled tree so the
