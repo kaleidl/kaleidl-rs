@@ -18,6 +18,9 @@
 //! * [`compile_profile`] — the compiled cache form of a profile,
 //!   [`label_compiled`] / [`manifest_compiled`] label from it without
 //!   the grammar (kaleidl/kaleidl-rs#92)
+//! * [`load_cldr_data_text`] / [`set_cldr_artifact`] — the CLDR package
+//!   installed from memory, so plural selectors resolve in the browser
+//!   (kaleidl/kaleidl-rs#102)
 //!
 //! Build: `cargo build --manifest-path wasm/Cargo.toml --target
 //! wasm32-unknown-unknown --release`. The JSON helpers are plain Rust
@@ -182,6 +185,27 @@ pub fn manifest_compiled(
     labels_json: Option<String>,
 ) -> Result<String, JsValue> {
     manifest_compiled_json(compiled, document_json, labels_json.as_deref()).map_err(js_error)
+}
+
+/// Installs the rhoella-cldr package's manifest for the in-memory source
+/// (kaleidl/kaleidl-rs#102): a host without a filesystem — the browser —
+/// fetches the artifacts it needs and registers each with
+/// [`set_cldr_artifact`], keyed by its manifest path. Every read stays
+/// checksum-verified against the manifest, exactly like the directory
+/// source the native runtimes read (`RHOELLA_CLDR_DATA`). The whole
+/// package is 84 MB of JSON, so it is not embedded in the binary: the
+/// core ships the loader, the host ships the bytes.
+#[wasm_bindgen]
+pub fn load_cldr_data_text(manifest: &str) -> Result<(), JsValue> {
+    rhoella::cldr_data::load_cldr_data_text(manifest).map_err(js_error)
+}
+
+/// Registers one artifact's JSON text for the in-memory CLDR source
+/// (see [`load_cldr_data_text`]) — `"plural-rules.json"`,
+/// `"units/en.json"`, … — seal-verified on first read.
+#[wasm_bindgen]
+pub fn set_cldr_artifact(path: &str, text: &str) {
+    rhoella::cldr_data::set_artifact_text(path, text);
 }
 
 /// The core version.
@@ -433,6 +457,56 @@ mod tests {
             Err(err) => err,
         };
         assert!(err.to_string().contains("not in the labeled tree"));
+    }
+
+    // The in-memory CLDR source (kaleidl/kaleidl-rs#102): with the
+    // package's manifest and plural rules registered from memory, the
+    // cldr-plurals vector labels through the core exactly as the
+    // directory source makes it label natively. Needs a rhoella-cldr
+    // data directory (RHOELLA_CLDR_DATA, or the sibling checkout).
+    #[test]
+    fn the_in_memory_cldr_source_labels_the_plurals_vector() {
+        let dir = std::env::var("RHOELLA_CLDR_DATA")
+            .ok()
+            .filter(|dir| !dir.is_empty())
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                let sibling = format!(
+                    "{}/../../../../rhoella-cldr/data",
+                    env!("CARGO_MANIFEST_DIR")
+                );
+                let sibling = std::path::Path::new(&sibling);
+                sibling.is_dir().then(|| sibling.to_path_buf())
+            });
+        let Some(dir) = dir else {
+            eprintln!("skipping: no rhoella-cldr data directory (set RHOELLA_CLDR_DATA)");
+            return;
+        };
+        let manifest = std::fs::read_to_string(dir.join("manifest.json")).expect("manifest.json");
+        let plural_rules =
+            std::fs::read_to_string(dir.join("plural-rules.json")).expect("plural-rules.json");
+        load_cldr_data_text(&manifest).expect("manifest installs");
+        set_cldr_artifact("plural-rules.json", &plural_rules);
+
+        let expected: serde_json::Value = serde_json::from_str(&read(&format!(
+            "{}/expected/cldr-plurals-tree-labels.json",
+            vectors()
+        )))
+        .unwrap();
+        let profile = read(&format!(
+            "{}/profiles/cldr_plurals_label_style.yaml",
+            vectors()
+        ));
+        let document = read(&format!("{}/documents/cldr-plurals-tree.json", vectors()));
+        let labels = read(&format!("{}/documents/cldr-plurals-labels.json", vectors()));
+        let loaded = load_profile_source(&profile).expect("profile loads");
+        let out = label_json(loaded, &document, Some(&labels)).expect("plural selectors resolve");
+        let got: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(got, expected);
+        // The installed package is the seal-verified one.
+        assert!(rhoella::cldr_data::release()
+            .expect("the seal")
+            .starts_with("49."));
     }
 
     #[test]

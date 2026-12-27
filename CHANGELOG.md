@@ -7,6 +7,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- CLDR in the wasm core (kaleidl/kaleidl-rs#102): `load_cldr_data_text`
+  and `set_cldr_artifact` install the rhoella-cldr package from memory —
+  a browser has no filesystem, so the host fetches the artifacts it
+  needs and registers them under their manifest paths, every read
+  checksum-verified against the manifest exactly like the directory
+  source the native runtimes read. The whole package (84 MB of JSON) is
+  not embedded in the binary. With the manifest and the plural rules
+  registered, the cldr-plurals vector labels through the core (the
+  native wasm test).
 - A `relabel` bin (kaleidl/kaleidl-rs#91): the differential fuzzer's
   `rs` row for `tools/fuzz.sh --relabel` — labels the document, applies
   the fuzzer's deterministic edit (the root's first child plus one
