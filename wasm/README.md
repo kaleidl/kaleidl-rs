@@ -52,5 +52,20 @@ pkg.manifest_compiled(compiled, documentJson, labelsJson);
   position, the assigning labeller), the same record the `manifest` bin
   and the Ruby CLI's `--format manifest` print
 
-Publishing the npm package (name, version, registry flow) is an owner
-decision still open on kaleidl/kaleidl-rs#79.
+## npm package
+
+The generated `wasm/pkg` directory is an npm package: `wasm/npm-package.json`
+is the manifest (name `kaleidl-wasm`, ESM entry `kaleidl_wasm.js`, types
+`kaleidl_wasm.d.ts`, the `.wasm` beside them) and the crate's version is
+written into its placeholder `version` by CI and by the `release-wasm`
+workflow, which publishes it to npm via Trusted Publishing (the npm
+package registers kaleidl/kaleidl-rs, workflow `release-wasm.yml`, as its
+trusted publisher). CI uploads the same directory as the
+`kaleidl-wasm-pkg` artifact.
+
+```js
+import init, { label } from "kaleidl-wasm";
+
+await init();
+const labels = label(profileText, documentJson);   // JSON by element id
+```

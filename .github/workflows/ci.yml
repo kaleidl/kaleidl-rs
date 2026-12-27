@@ -83,6 +83,14 @@ jobs:
           cargo install wasm-bindgen-cli --version "$version" --locked
       - name: Generate the npm package (wasm/pkg)
         run: wasm-bindgen --target web --out-dir wasm/pkg wasm/target/wasm32-unknown-unknown/release/kaleidl_wasm.wasm
+      # The npm manifest is checked in as wasm/npm-package.json with a
+      # placeholder version; the crate's version is written into the
+      # generated package (the release-wasm workflow publishes it).
+      - name: Write the npm manifest (wasm/pkg/package.json)
+        run: |
+          version=$(awk '/^version = /{gsub(/version = "/, ""); gsub(/"/, ""); print; exit}' wasm/Cargo.toml)
+          sed "s/\"0.0.0\"/\"$version\"/" wasm/npm-package.json > wasm/pkg/package.json
+          head -4 wasm/pkg/package.json
       - uses: actions/upload-artifact@v7
         with:
           name: kaleidl-wasm-pkg

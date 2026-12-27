@@ -7,6 +7,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- The wasm npm package (kaleidl/kaleidl-rs#79): `wasm/npm-package.json`
+  is the manifest of the generated `wasm/pkg` directory (name
+  `kaleidl-wasm`, ESM entry `kaleidl_wasm.js`, types
+  `kaleidl_wasm.d.ts`, the `.wasm` beside them), with the crate's version
+  written in by CI; the new `release-wasm` workflow publishes it to npm
+  via Trusted Publishing (the npm package registers this repo and the
+  workflow as its trusted publisher).
 - The compiled-profile cache in the wasm crate (kaleidl/kaleidl-rs#92):
   `compile_profile(profile_source)` writes the `kaleidl-profile-compiled/1`
   envelope and `label_compiled` / `manifest_compiled` label from it without
