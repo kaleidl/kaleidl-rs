@@ -7,6 +7,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Coverage-guided fuzzing (kaleidl/kaleidl-testsuite#96): the `fuzz/`
+  crate's `lml`, `yaml` and `label` targets (cargo-fuzz) and a nightly
+  workflow. What the first runs found, fixed here: a document of blank
+  lines — the canonical LML of the empty profile — failed to load, the
+  mapper refusing the parse tree's bare whitespace span; the reference
+  reads it as the empty profile, and the core now does too
+  (`the_empty_profile_round_trips`). A YAML realization with a
+  null-valued attribute still loads (the reference accepts it too) while
+  every LML writer refuses it: the targets treat that known asymmetry as
+  a skip, not a crash.
 - CLDR in the wasm core (kaleidl/kaleidl-rs#102): `load_cldr_data_text`
   and `set_cldr_artifact` install the rhoella-cldr package from memory —
   a browser has no filesystem, so the host fetches the artifacts it
