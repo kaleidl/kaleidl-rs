@@ -20,13 +20,19 @@ wasm-bindgen --target web --out-dir wasm/pkg \
 ## API (`wasm/pkg/kaleidl_wasm.js`)
 
 ```js
-import init, { version, label, manifest, profile_to_lml } from "./pkg/kaleidl_wasm.js";
+import init, * as pkg from "./pkg/kaleidl_wasm.js";
 await init();
 
-version();                                    // the core version
-label(profileText, documentJson, labelsJson); // labels map JSON by element id
-manifest(profileText, documentJson, labelsJson); // every label's full record (see below)
-profile_to_lml(profileText);                  // canonical LML realization
+pkg.version();                                       // the core version
+pkg.label(profileText, documentJson, labelsJson);    // labels map JSON by element id
+pkg.manifest(profileText, documentJson, labelsJson); // every label's full record (see below)
+pkg.profile_to_lml(profileText);                     // canonical LML realization
+
+// Compile once, label many (kaleidl/kaleidl-rs#92): the compiled text
+// carries the `kaleidl-profile-compiled/1` envelope; the grammar is skipped.
+const compiled = pkg.compile_profile(profileText);
+pkg.label_compiled(compiled, documentJson, labelsJson);
+pkg.manifest_compiled(compiled, documentJson, labelsJson);
 ```
 
 * `profileText` — the profile source, LML or the YAML realization
@@ -37,6 +43,7 @@ profile_to_lml(profileText);                  // canonical LML realization
   pattern); pass `undefined`/`null` for none
 * `label` returns the labels map `{ "id": { "assignment": …, "reference": … } }`
   as a JSON string; errors are thrown as `JsValue` strings
+* `compile_profile` / `label_compiled` / `manifest_compiled` — the compiled-profile cache (kaleidl/kaleidl-rs#86, kaleidl/kaleidl-rs#92): the same bytes the core's `profile_to_compiled` writes, so a browser compiles once (an LML edit no longer pays the grammar) and labels each document or edit from the compiled text; a foreign schema tag or an invalid cache is refused exactly as in Rust
 * `manifest` takes the same inputs and returns the label manifest
   (kaleidl/kaleidl-rs#85): `{ "id": { "assignment", "reference",
   "hierarchical", "sequence_value", "position", "labeller_id" } }` keyed
