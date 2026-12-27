@@ -40,6 +40,12 @@ pkg.manifest_compiled(compiled, documentJson, labelsJson);
 const session = new pkg.Session(compiled, documentJson, labelsJson);
 session.relabel(new Uint32Array([1, 0]), subtreeJson); // path = child indices from the root
 session.manifest();
+
+// The CLDR package from memory (kaleidl/kaleidl-rs#102): a browser has no
+// filesystem, so the host fetches the rhoella-cldr artifacts it needs and
+// registers them — every read stays checksum-verified against the manifest.
+pkg.load_cldr_data_text(manifestJsonText);            // the package's manifest.json
+pkg.set_cldr_artifact("plural-rules.json", text);     // one artifact per manifest path
 ```
 
 * `profileText` — the profile source, LML or the YAML realization

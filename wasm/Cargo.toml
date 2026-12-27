@@ -11,5 +11,8 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 kaleidl = { path = ".." }
+# The CLDR loader the host registers the fetched artifacts with
+# (kaleidl/kaleidl-rs#102); the same rhoella the core resolves through.
+rhoella = "0.3.63"
 wasm-bindgen = "0.2"
 serde_json = { version = "1", features = ["preserve_order"] }
