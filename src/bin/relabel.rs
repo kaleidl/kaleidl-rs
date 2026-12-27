@@ -43,7 +43,11 @@ fn fuzz_edit(root: &serde_json::Value) -> (Vec<usize>, serde_json::Value, serde_
         .as_array()
         .is_some_and(|children| !children.is_empty());
     let path: Vec<usize> = if has_children { vec![0] } else { vec![] };
-    let node = if has_children { &root["children"][0] } else { root };
+    let node = if has_children {
+        &root["children"][0]
+    } else {
+        root
+    };
     let mut replacement = node.clone();
     let mut template = replacement["children"]
         .as_array()
@@ -54,8 +58,7 @@ fn fuzz_edit(root: &serde_json::Value) -> (Vec<usize>, serde_json::Value, serde_
             stripped["children"] = serde_json::json!([]);
             stripped
         });
-    template["id"] =
-        serde_json::json!(format!("{}--added", template["id"].as_str().unwrap_or("")));
+    template["id"] = serde_json::json!(format!("{}--added", template["id"].as_str().unwrap_or("")));
     template["children"] = serde_json::json!([]);
     match replacement["children"].as_array_mut() {
         Some(children) => children.push(template),
@@ -111,17 +114,14 @@ fn main() {
     };
 
     let (path, replacement, edited) = fuzz_edit(root);
-    let mut session = match kaleidl::Session::label(
-        profile.clone(),
-        labels.clone(),
-        parse_element(root),
-    ) {
-        Ok(session) => session,
-        Err(err) => {
-            eprintln!("relabel: label failed: {err}");
-            std::process::exit(1);
-        }
-    };
+    let mut session =
+        match kaleidl::Session::label(profile.clone(), labels.clone(), parse_element(root)) {
+            Ok(session) => session,
+            Err(err) => {
+                eprintln!("relabel: label failed: {err}");
+                std::process::exit(1);
+            }
+        };
     if let Err(err) = session.relabel(&path, parse_element(&replacement)) {
         eprintln!("relabel: relabel failed: {err}");
         std::process::exit(1);
