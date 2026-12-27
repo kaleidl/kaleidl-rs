@@ -85,8 +85,13 @@ element's record keyed by element id, in document order: the provenance
 behind each label, not only its two rendered forms.
 The repository also carries the tools that generate and check the shared
 worked documents: `gen_vectors`, `check_realization`, `coverage`,
-`manifest` (the provenance of every label, printed as JSON) and `bench`
-(the timing table of the vector documents).
+`manifest` (the provenance of every label, printed as JSON), `bench`
+(the timing table of the vector documents) and `lint` (the profile
+lint: `kaleidl::lint(&profile)` / `Profile::lint()` — instances no path
+from the style reaches, contexts no labeller labels in, labellers
+without a template, duplicate labeller ids, sequences shadowing a
+built-in; the bin prints one finding per line and exits 1 on an
+`error`).
 
 The same worked documents are run against every runtime on every change —
 the labels are identical across platforms.

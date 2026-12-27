@@ -5,6 +5,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Profile lint (kaleidl/kaleidl-rs#101): `kaleidl::lint(&profile)` /
+  `Profile::lint()` return the findings a reviewer wants before a profile
+  ships, computed from the profile alone — `unreachable_instance` (an
+  instance no path from the style reaches, following `{ref:}` objects and
+  the plain-string reference keys including a style's `id:<labeller id>`
+  entries), `context_without_labeller`, `labeller_without_template` (an
+  `error`: labeling an element it labels fails), `duplicate_labeller_id`
+  and `sequence_shadows_builtin`; ordered most severe first. A `lint`
+  bin prints them (`severity	code	instance	message`, or `--format
+  json`) and exits 1 on an error. Every vector profile lints without an
+  error (tests/lint.rs).
+
 ### Changed
 
 - The parsed label catalog is shared per engine (kaleidl/kaleidl-rs#96):
