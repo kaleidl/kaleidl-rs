@@ -78,8 +78,14 @@ A runnable quickstart lives in [`examples/quickstart.rs`](examples/quickstart.rs
 
 `value` is the label on the element; `reference` is how other elements
 cite it. Nested sections chain through their parents (`1.1`, `A.1.2`, …).
+Every label is a full record — `value`, `reference`, `hierarchical` (the
+ancestor-chain path), `sequence_value`, `position` and `labeller_id` —
+and `result.manifest()` (or `result.manifest_json()`) gives every labeled
+element's record keyed by element id, in document order: the provenance
+behind each label, not only its two rendered forms.
 The repository also carries the tools that generate and check the shared
-worked documents: `gen_vectors`, `check_realization`, `coverage`.
+worked documents: `gen_vectors`, `check_realization`, `coverage`, and
+`manifest` (the provenance of every label, printed as JSON).
 
 The same worked documents are run against every runtime on every change —
 the labels are identical across platforms.
@@ -98,7 +104,9 @@ for shape rejections or `Error::Resolution` for an undefined reference.
 `wasm/` is the `kaleidl-wasm` crate: wasm-bindgen bindings over the same
 core, JSON in and JSON out in the testsuite vectors' shapes. `label(profile,
 document_json, labels_json?)` returns the labels map keyed by element id
-(`assignment` and `reference`), `profile_to_lml(profile)` the canonical
+(`assignment` and `reference`), `manifest(profile, document_json,
+labels_json?)` every label's full record (assignment, reference,
+hierarchical path, sequence value, position, labeller id), `profile_to_lml(profile)` the canonical
 LML realization, `version()` the core version; the profile source is LML
 or the YAML realization. Build with
 `cargo build --manifest-path wasm/Cargo.toml --release --target wasm32-unknown-unknown`;

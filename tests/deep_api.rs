@@ -85,6 +85,79 @@ fn result_labels_by_element_id_matches_the_vector_map() {
 }
 
 #[test]
+fn the_manifest_carries_every_label_record_in_document_order() {
+    let want: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(format!(
+            "{}/expected/golden-tree-labels.json",
+            vectors_dir()
+        ))
+        .expect("expected vector"),
+    )
+    .expect("expected parse");
+    let (tree, engine) = golden_run();
+    let result = engine.result();
+    let manifest = result.manifest();
+    let entries = manifest.as_object().expect("an object keyed by element id");
+
+    // Key order is the walk's: the labeled elements' ids as the tree
+    // yields them.
+    let walked: Vec<&str> = tree
+        .iter()
+        .filter(|element| result.label_for(element).is_some())
+        .map(|element| element.id.as_str())
+        .collect();
+    assert!(entries
+        .keys()
+        .map(String::as_str)
+        .eq(walked.iter().copied()));
+
+    for (id, entry) in entries {
+        assert_eq!(
+            entry,
+            &result.labels_by_element_id()[id].manifest(),
+            "{id}: the entry is the label's own record"
+        );
+        let mut keys: Vec<&str> = entry
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            [
+                "assignment",
+                "hierarchical",
+                "labeller_id",
+                "position",
+                "reference",
+                "sequence_value"
+            ]
+        );
+        assert_eq!(entry["assignment"], want[id]["assignment"], "{id}");
+        assert_eq!(entry["reference"], want[id]["reference"], "{id}");
+    }
+    // The provenance behind three golden-tree labels.
+    assert_eq!(manifest["scope"]["hierarchical"], "1");
+    assert_eq!(manifest["scope"]["sequence_value"], "1");
+    assert_eq!(manifest["scope"]["position"], 1);
+    assert_eq!(manifest["scope"]["labeller_id"], "clause_labeller");
+    assert_eq!(manifest["general"]["hierarchical"], "1.1");
+    assert_eq!(manifest["fig_arch"]["labeller_id"], "figure_labeller");
+    assert_eq!(manifest["note_single"]["reference"], "Clause 2, NOTE");
+    assert_eq!(manifest["note_single"]["labeller_id"], "note_labeller");
+
+    // The text form is the same manifest, pretty-printed, newline-terminated.
+    let text = result.manifest_json();
+    assert!(text.ends_with('\n'));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&text).unwrap(),
+        manifest
+    );
+}
+
+#[test]
 fn hierarchical_of_a_subclause_is_its_dotted_path() {
     let (tree, engine) = golden_run();
     let result = engine.result();
