@@ -20,11 +20,12 @@ wasm-bindgen --target web --out-dir wasm/pkg \
 ## API (`wasm/pkg/kaleidl_wasm.js`)
 
 ```js
-import init, { version, label, profile_to_lml } from "./pkg/kaleidl_wasm.js";
+import init, { version, label, manifest, profile_to_lml } from "./pkg/kaleidl_wasm.js";
 await init();
 
-version();                                   // the core version
+version();                                    // the core version
 label(profileText, documentJson, labelsJson); // labels map JSON by element id
+manifest(profileText, documentJson, labelsJson); // every label's full record (see below)
 profile_to_lml(profileText);                  // canonical LML realization
 ```
 
@@ -34,8 +35,15 @@ profile_to_lml(profileText);                  // canonical LML realization
   vectors' shape (`id`, `type`, `context`, `number`, `children`)
 * `labelsJson` — optional host label catalog (JSON message id → Fluent
   pattern); pass `undefined`/`null` for none
-* returns the labels map `{ "id": { "assignment": …, "reference": … } }`
+* `label` returns the labels map `{ "id": { "assignment": …, "reference": … } }`
   as a JSON string; errors are thrown as `JsValue` strings
+* `manifest` takes the same inputs and returns the label manifest
+  (kaleidl/kaleidl-rs#85): `{ "id": { "assignment", "reference",
+  "hierarchical", "sequence_value", "position", "labeller_id" } }` keyed
+  by element id in document order — the provenance behind each label
+  (the ancestor-chain path, the raw sequence value, the 1-based
+  position, the assigning labeller), the same record the `manifest` bin
+  and the Ruby CLI's `--format manifest` print
 
 Publishing the npm package (name, version, registry flow) is an owner
 decision still open on kaleidl/kaleidl-rs#79.

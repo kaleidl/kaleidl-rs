@@ -750,6 +750,48 @@ impl Result {
     pub fn labels_by_element_id(&self) -> &HashMap<String, Label> {
         &self.by_element_id
     }
+
+    /// The label manifest (kaleidl/kaleidl-rs#85): every labeled
+    /// element's full [`Label::manifest`] record keyed by element id,
+    /// in document order — the provenance behind each label, not only
+    /// its two rendered forms. Elements without an id are omitted; a
+    /// repeated id keeps its first position and takes the last label.
+    pub fn manifest(&self) -> serde_json::Value {
+        let mut out = serde_json::Map::new();
+        for label in &self.entries {
+            let Some(id) = label.content_element.as_deref().filter(|id| !id.is_empty()) else {
+                continue;
+            };
+            out.insert(id.to_string(), label.manifest());
+        }
+        serde_json::Value::Object(out)
+    }
+
+    /// The label manifest as pretty-printed JSON with a trailing
+    /// newline (the `manifest` bin's output).
+    pub fn manifest_json(&self) -> String {
+        let mut text =
+            serde_json::to_string_pretty(&self.manifest()).unwrap_or_else(|err| err.to_string());
+        text.push('\n');
+        text
+    }
+}
+
+impl Label {
+    /// The explainable-labels record of this label: `assignment` (the
+    /// gem's `value`), `reference`, `hierarchical`, `sequence_value`,
+    /// `position` and `labeller_id` — the optional members are null
+    /// when absent (kaleidl/kaleidl-rs#85).
+    pub fn manifest(&self) -> serde_json::Value {
+        serde_json::json!({
+            "assignment": self.value,
+            "reference": self.reference,
+            "hierarchical": self.hierarchical,
+            "sequence_value": self.sequence_value,
+            "position": self.position,
+            "labeller_id": self.labeller_id,
+        })
+    }
 }
 
 /// MN 112 "Label" — a machine-readable label assigned to a content

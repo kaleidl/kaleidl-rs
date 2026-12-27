@@ -15,8 +15,6 @@
 
 use std::collections::HashMap;
 
-use serde_json::{Map, Value};
-
 fn fail(message: &str) -> ! {
     eprintln!("{message}");
     std::process::exit(1);
@@ -34,23 +32,6 @@ fn parse_element(value: &serde_json::Value) -> kaleidl::Element {
             .map(|a| a.iter().map(parse_element).collect())
             .unwrap_or_default(),
     }
-}
-
-fn manifest_entry(label: &kaleidl::Label) -> Value {
-    let mut entry = Map::new();
-    entry.insert("assignment".into(), label.value.clone().into());
-    entry.insert("reference".into(), label.reference.clone().into());
-    entry.insert("hierarchical".into(), label.hierarchical.clone().into());
-    entry.insert("sequence_value".into(), label.sequence_value.clone().into());
-    entry.insert(
-        "position".into(),
-        label
-            .position
-            .map(|p| p as u64)
-            .map_or(Value::Null, Value::from),
-    );
-    entry.insert("labeller_id".into(), label.labeller_id.clone().into());
-    Value::Object(entry)
 }
 
 fn manifest(
@@ -75,23 +56,7 @@ fn manifest(
     };
     let mut engine = kaleidl::Engine::new(profile, labels).map_err(|err| err.to_string())?;
     engine.label(&tree).map_err(|err| err.to_string())?;
-    let result = engine.result();
-    // An insertion-ordered map: re-inserting an id keeps the original
-    // position and overwrites the value (Ruby hash semantics, as in
-    // gen_vectors).
-    let mut out = Map::new();
-    for element in tree.iter() {
-        if element.id.is_empty() {
-            continue;
-        }
-        if let Some(label) = result.label_for(element) {
-            out.insert(element.id.clone(), manifest_entry(label));
-        }
-    }
-    let mut text =
-        serde_json::to_string_pretty(&Value::Object(out)).map_err(|err| err.to_string())?;
-    text.push('\n');
-    Ok(text)
+    Ok(engine.result().manifest_json())
 }
 
 fn main() {
@@ -112,6 +77,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Value;
 
     fn vectors() -> String {
         format!("{}/vectors", env!("CARGO_MANIFEST_DIR"))

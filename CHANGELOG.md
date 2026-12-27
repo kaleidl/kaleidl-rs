@@ -7,16 +7,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- `manifest` bin (kaleidl/kaleidl-rs#85): the provenance of every label —
-  one JSON entry per labeled element id, in document order, carrying the
-  full label record: `assignment` (the gem's `value`), `reference`,
-  `hierarchical` (the ancestor-chain path), `sequence_value`,
-  `position` (1-based among like-labeled siblings) and `labeller_id`
-  (`manifest <profile.lml|profile.yaml> <document.json> [labels.json]`).
+- Explainable labels (kaleidl/kaleidl-rs#85): `Label::manifest()` — one
+  label's full record as JSON (`assignment` (the gem's `value`),
+  `reference`, `hierarchical` (the ancestor-chain path), `sequence_value`,
+  `position` (1-based among like-labeled siblings) and `labeller_id`,
+  null when absent) — and `Result::manifest()` / `Result::manifest_json()`
+  — every labeled element's record keyed by element id, in document
+  order. The `manifest` bin prints the latter
+  (`manifest <profile.lml|profile.yaml> <document.json> [labels.json]`),
+  and the `kaleidl-wasm` crate exposes it as
+  `manifest(profile, document_json, labels_json?)` beside `label`. The
+  Ruby CLI's `kaleidl label --format manifest` prints the same entries.
 - `wasm/` — the `kaleidl-wasm` crate (kaleidl/kaleidl-rs#79, first
   step): wasm-bindgen bindings over the core — `version()`,
   `label(profile, document_json, labels_json?)` returning the labels
-  map JSON keyed by element id (`{assignment, reference}`), and
+  map JSON keyed by element id (`{assignment, reference}`),
+  `manifest(...)` (above) and
   `profile_to_lml(profile)` — with the profile source given as LML or
   the YAML realization. The JSON helpers are plain Rust, tested natively
   against the golden-tree and `-fr` vectors; CI builds the crate for
