@@ -46,6 +46,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      # Cache the cargo target directory (kaleidl/kaleidl-testsuite#91).
+      - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
@@ -68,6 +70,9 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
           components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: wasm -> wasm/target
       - run: cargo fmt --manifest-path wasm/Cargo.toml --check
       - run: cargo clippy --manifest-path wasm/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --manifest-path wasm/Cargo.toml
@@ -76,11 +81,17 @@ jobs:
       - run: cargo build --manifest-path wasm/Cargo.toml --release --target wasm32-unknown-unknown
       # The npm package: wasm-bindgen-cli must match the wasm-bindgen
       # crate version the lock resolved (the build above wrote the lock).
+      - name: Cache wasm-bindgen-cli
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-cli-${ hashFiles('wasm/Cargo.lock') }
       - name: Install wasm-bindgen-cli (the lock's wasm-bindgen version)
         run: |
-          version=$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/version = "/, ""); gsub(/"/, ""); print; exit}' wasm/Cargo.lock)
-          echo "wasm-bindgen $version"
-          cargo install wasm-bindgen-cli --version "$version" --locked
+          version=$(awk '/^name = "wasm-bindgen"$/ {getline; gsub(/version = |"/, ""); print; exit}' wasm/Cargo.lock)
+          if [ ! -x "$HOME/.cargo/bin/wasm-bindgen" ] || ! "$HOME/.cargo/bin/wasm-bindgen" --version | grep -q "$version"; then
+            cargo install wasm-bindgen-cli --version "$version" --locked
+          fi
       - name: Generate the npm package (wasm/pkg)
         run: wasm-bindgen --target web --out-dir wasm/pkg wasm/target/wasm32-unknown-unknown/release/kaleidl_wasm.wasm
       # The npm manifest is checked in as wasm/npm-package.json with a
