@@ -2867,3 +2867,67 @@ fn splice_snapshot(
         }
     }
 }
+
+/// A stateful labeling session (kaleidl/kaleidl-rs#91): an [`Engine`]
+/// plus the tree it labeled, kept alive so [`Session::relabel`] can
+/// splice a replacement subtree in and hand back the labels of the
+/// edited tree.
+///
+/// The plan and the snapshot key elements by address, so the trees a
+/// session labels must outlive every later relabel: [`Session::label`]
+/// boxes the tree and each [`Session::relabel`] boxes its replacement.
+/// The bindings drive this type so a caller (an editor, a playground)
+/// never has to keep the Rust tree alive itself.
+pub struct Session {
+    engine: Engine,
+    root: Box<Element>,
+    // Each replacement stays boxed: the plan keys its elements by
+    // address, so they must not move.
+    #[allow(clippy::vec_box)]
+    edits: Vec<Box<Element>>,
+}
+
+impl Session {
+    /// Labels `tree` with `profile` (and the optional host label
+    /// catalog) and keeps the tree alive for later relabels.
+    pub fn label(
+        profile: Profile,
+        labels: HashMap<String, String>,
+        tree: Element,
+    ) -> std::result::Result<Self, Error> {
+        let root = Box::new(tree);
+        let mut engine = Engine::new(profile, labels)?;
+        engine.label(&root)?;
+        Ok(Session {
+            engine,
+            root,
+            edits: Vec::new(),
+        })
+    }
+
+    /// Relabels the subtree at `path` (child-index path from the root)
+    /// with `subtree` — [`Engine::relabel`] — keeping the replacement
+    /// alive for the rest of the session.
+    pub fn relabel(&mut self, path: &[usize], subtree: Element) -> std::result::Result<(), Error> {
+        let boxed = Box::new(subtree);
+        self.engine.relabel(path, &boxed)?;
+        self.edits.push(boxed);
+        Ok(())
+    }
+
+    /// The engine of the last labeling run.
+    pub fn engine(&self) -> &Engine {
+        &self.engine
+    }
+
+    /// The result of the last labeling run (or relabel).
+    pub fn result(&self) -> &Result {
+        self.engine.result()
+    }
+
+    /// The tree as it was given to [`Session::label`] (relabels
+    /// replace subtrees in the engine's snapshot, not here).
+    pub fn tree(&self) -> &Element {
+        &self.root
+    }
+}

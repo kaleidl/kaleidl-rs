@@ -33,6 +33,13 @@ pkg.profile_to_lml(profileText);                     // canonical LML realizatio
 const compiled = pkg.compile_profile(profileText);
 pkg.label_compiled(compiled, documentJson, labelsJson);
 pkg.manifest_compiled(compiled, documentJson, labelsJson);
+
+// Relabel a changed subtree from a session (kaleidl/kaleidl-rs#91): the
+// document is labeled once; relabel(path, subtreeJson) edits that
+// labeling and returns the manifest JSON of the edited document.
+const session = new pkg.Session(compiled, documentJson, labelsJson);
+session.relabel(new Uint32Array([1, 0]), subtreeJson); // path = child indices from the root
+session.manifest();
 ```
 
 * `profileText` — the profile source, LML or the YAML realization
