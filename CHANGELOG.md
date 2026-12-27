@@ -14,6 +14,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and exits 1 when the result drifts from a full `label` of the edited
   tree; prints the edited document's labels map (or its manifest with
   `--manifest`).
+- `bench --relabel` (kaleidl/kaleidl-rs#91): the relabel table over the
+  200-clause synthetic standard of the external benchmark — the full
+  label against relabeling one subtree, by how far the edit's labels
+  reach under the ISO/IEC style (a subclause appended to a clause, a
+  figure appended, a clause inserted at the root).
+>>>>>>> f4852c3 (Make relabel cost follow the labels that move; add bench --relabel over the 200-clause document)
 - Stateful relabel sessions (kaleidl/kaleidl-rs#91): the core `Session`
   (`Session::label(profile, labels, tree)`, `Session::relabel(path,
   subtree)`, `result()`, `tree()`) owns the labeled tree so the
@@ -37,6 +43,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Relabel cost follows the labels that move (kaleidl/kaleidl-rs#91): each
+  plan entry carries its counter key (built once, not per lookup), an
+  entry whose position did not move keeps its sequence value (no
+  re-evaluation), an entry whose parent path did not move is not rebuilt,
+  and the outputs are rebuilt by moving the unchanged `Label` objects
+  out of the previous result (the id-keyed maps drop only the removed
+  ids and insert the moved ones). `render_entry` reports whether a
+  rendered form changed, so the `%parent` propagation no longer
+  snapshots every global. On the 200-clause synthetic standard
+  (`bench --relabel`): a subclause appended to one clause (only the
+  subtree changes) is several times cheaper than a full label; a figure
+  appended (every later figure renumbers) less so; a clause inserted at
+  the root (every later label moves) costs about the same as a full walk.
 - The parsed label catalog is shared per engine (kaleidl/kaleidl-rs#96):
   `{key}` tokens resolved the catalog per token per element before, which
   rebuilt and re-parsed the whole vocabulary every time — the engine now
