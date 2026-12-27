@@ -1946,12 +1946,79 @@ struct Entry {
     hierarchical: Option<String>,
     local: Option<String>,
     global: Option<String>,
+    /// The labeller-chain parent entry (`find_parent_entry`'s result),
+    /// so a replay can recompute `parent_hier` without the tree.
+    parent_entry: Option<usize>,
+    /// The hierarchical separator the entry was joined with.
+    separator: String,
 }
 
-struct Frame<'e> {
-    element: &'e Element,
-    declared: Option<&'e str>,
+struct Frame {
+    /// The element's address (the carrier identity): the pointer for a
+    /// real element, the snapshot's recorded address for an ancestor
+    /// replayed by `relabel`.
+    addr: usize,
+    declared: Option<String>,
     entry: Option<usize>,
+}
+
+/// A mirror of the labeled tree: every node's address and the field the
+/// walk reads off ancestors (the declared context), keyed by child-index
+/// path — what `relabel` splices into (kaleidl/kaleidl-rs#91).
+#[derive(Clone)]
+struct Snapshot {
+    addr: usize,
+    context: Option<String>,
+    children: Vec<Snapshot>,
+}
+
+impl Snapshot {
+    fn new(element: &Element) -> Self {
+        Snapshot {
+            addr: element as *const Element as usize,
+            context: element.context.clone(),
+            children: element.children.iter().map(Snapshot::new).collect(),
+        }
+    }
+}
+
+/// A saved state of a completed labeling run (kaleidl/kaleidl-rs#91):
+/// the plan keyed by element path, the tree mirror `relabel` splices
+/// into, and the counter state at the end. Obtained from
+/// [`Engine::checkpoint`] after `label` (or `relabel`); the engine keeps
+/// the same state internally, so a relabel needs no explicit checkpoint.
+#[derive(Clone)]
+pub struct Checkpoint {
+    paths: Vec<Vec<usize>>,
+    counts: HashMap<(usize, String, String), usize>,
+    totals: HashMap<(usize, String, String), usize>,
+    root: Snapshot,
+}
+
+impl Checkpoint {
+    /// The element path of every plan entry, in document order.
+    pub fn paths(&self) -> &[Vec<usize>] {
+        &self.paths
+    }
+
+    /// The counter state at the end of the run: elements per counter key.
+    pub fn counts(&self) -> &HashMap<(usize, String, String), usize> {
+        &self.counts
+    }
+
+    /// The counter state at the end of the run: last position per key.
+    pub fn totals(&self) -> &HashMap<(usize, String, String), usize> {
+        &self.totals
+    }
+
+    /// The declared context of the node at `path` in the labeled tree.
+    pub fn context_at(&self, path: &[usize]) -> Option<&str> {
+        let mut node = &self.root;
+        for &index in path {
+            node = node.children.get(index)?;
+        }
+        node.context.as_deref()
+    }
 }
 
 /// Evaluate a label-context condition against the total count of
@@ -1996,6 +2063,11 @@ pub struct Engine {
     resolved: Resolver,
     labels_input: HashMap<String, String>,
     plan: Vec<Entry>,
+    /// The paths of the plan entries (parallel to `plan`) — set by `label`,
+    /// spliced by `relabel` (kaleidl/kaleidl-rs#91).
+    paths: Vec<Vec<usize>>,
+    /// The tree mirror `relabel` splices into; `None` before `label`.
+    snapshot: Option<Snapshot>,
     /// The last position taken per counter key (an all-digit explicit
     /// number moves it, so the next sibling follows on from it).
     totals: HashMap<(usize, String, String), usize>,
@@ -2034,6 +2106,8 @@ impl Engine {
             resolved: profile.into_resolver()?,
             labels_input: labels,
             plan: Vec::new(),
+            paths: Vec::new(),
+            snapshot: None,
             totals: HashMap::new(),
             counts: HashMap::new(),
             result: Result::new(),
@@ -2055,61 +2129,71 @@ impl Engine {
 
     pub fn label(&mut self, tree: &Element) -> std::result::Result<&mut Self, Error> {
         self.plan = Vec::new();
+        self.paths = Vec::new();
         self.totals = HashMap::new();
         self.counts = HashMap::new();
         self.result = Result::new();
         self.labels = HashMap::new();
+        self.snapshot = Some(Snapshot::new(tree));
         let mut ancestors: Vec<Frame> = Vec::new();
-        self.walk(tree, &mut ancestors)?;
+        let mut path: Vec<usize> = Vec::new();
+        self.walk(tree, &mut ancestors, &mut path)?;
         self.render()?;
         Ok(self)
     }
 
-    fn walk<'e>(
+    fn walk(
         &mut self,
-        element: &'e Element,
-        ancestors: &mut Vec<Frame<'e>>,
+        element: &Element,
+        ancestors: &mut Vec<Frame>,
+        path: &mut Vec<usize>,
     ) -> std::result::Result<(), Error> {
         let own = self.resolve_own_label(element, ancestors);
         let mut frame = Frame {
-            element,
-            declared: element.context.as_deref(),
+            addr: element as *const Element as usize,
+            declared: element.context.clone(),
             entry: None,
         };
-        if let Some((labeller_index, _context_name, carrier_element)) = own {
+        if let Some((labeller_index, _context_name, carrier_addr)) = own {
             frame.entry =
-                Some(self.plan_element(element, labeller_index, carrier_element, ancestors)?);
+                Some(self.plan_element(element, labeller_index, carrier_addr, ancestors, path)?);
         }
         ancestors.push(frame);
-        for child in &element.children {
-            self.walk(child, ancestors)?;
+        for (index, child) in element.children.iter().enumerate() {
+            path.push(index);
+            self.walk(child, ancestors, path)?;
+            path.pop();
         }
         ancestors.pop();
         Ok(())
     }
 
-    fn resolve_own_label<'e>(
+    fn resolve_own_label(
         &self,
-        element: &'e Element,
-        ancestors: &[Frame<'e>],
-    ) -> Option<(usize, String, &'e Element)> {
+        element: &Element,
+        ancestors: &[Frame],
+    ) -> Option<(usize, String, usize)> {
         if let Some(context) = element.context.as_deref() {
             if let Some(index) = self
                 .resolved
                 .labeller_index_for_context(context, &element.etype)
             {
-                return Some((index, context.to_string(), element));
+                return Some((
+                    index,
+                    context.to_string(),
+                    element as *const Element as usize,
+                ));
             }
         }
         for frame in ancestors.iter().rev() {
-            let Some(declared) = frame.declared else {
+            let Some(declared) = frame.declared.as_deref() else {
                 continue;
             };
             if let Some(index) = self
                 .resolved
                 .labeller_index_for_context(declared, &element.etype)
             {
-                return Some((index, declared.to_string(), frame.element));
+                return Some((index, declared.to_string(), frame.addr));
             }
         }
         None
@@ -2119,10 +2203,10 @@ impl Engine {
         &mut self,
         element: &Element,
         labeller_index: usize,
-        carrier_element: &Element,
+        carrier_object_id: usize,
         ancestors: &[Frame],
+        path: &[usize],
     ) -> std::result::Result<usize, Error> {
-        let carrier_object_id = carrier_element as *const Element as usize;
         let element_addr = element as *const Element as usize;
         // A self-associated element (it declares its own context) is its
         // own scope instance: `%parent` resolves to its own label.
@@ -2197,8 +2281,11 @@ impl Engine {
             hierarchical,
             local: None,
             global: None,
+            parent_entry: parent,
+            separator: hierarchical_separator,
         };
         self.plan.push(entry);
+        self.paths.push(path.to_vec());
         let entry_index = self.plan.len() - 1;
         if element.context.is_some() {
             self.plan[entry_index].carrier_entry = Some(entry_index);
@@ -2360,60 +2447,81 @@ impl Engine {
 
     fn render(&mut self) -> std::result::Result<(), Error> {
         for i in 0..self.plan.len() {
-            let (labeller_index, labeller_name, carrier_id, parent_hier) = {
-                let entry = &self.plan[i];
-                (
-                    entry.labeller_index,
-                    entry.labeller_name.clone(),
-                    entry.carrier_object_id,
-                    entry.parent_hier.clone(),
-                )
-            };
-            let key = (
-                carrier_id,
-                labeller_name.clone(),
-                parent_hier.clone().unwrap_or_default(),
-            );
-            let total = self.counts.get(&key).copied().unwrap_or(1);
-            let labeller = self.resolved.labeller(labeller_index);
-            let template_refs = labeller.refs("template");
-            let Some(local_template) = self.select_template(&template_refs, total)? else {
-                return Err(ResolutionError(format!(
-                    "labeller {:?} has no label template",
-                    labeller_name
-                ))
-                .into());
-            };
-            let carrier_global = self.plan[i]
-                .carrier_entry
-                .and_then(|index| self.plan[index].global.clone());
-            let local_pattern = self.resolved.profile.instance(local_template).pattern();
+            self.render_entry(i)?;
+        }
+        self.rebuild_result();
+        Ok(())
+    }
+
+    /// Renders one plan entry: selects its templates by the final count
+    /// of its counter key and fills `local` / `global`.
+    fn render_entry(&mut self, i: usize) -> std::result::Result<(), Error> {
+        let (labeller_index, labeller_name, carrier_id, parent_hier) = {
+            let entry = &self.plan[i];
+            (
+                entry.labeller_index,
+                entry.labeller_name.clone(),
+                entry.carrier_object_id,
+                entry.parent_hier.clone(),
+            )
+        };
+        let key = (
+            carrier_id,
+            labeller_name.clone(),
+            parent_hier.clone().unwrap_or_default(),
+        );
+        let total = self.counts.get(&key).copied().unwrap_or(1);
+        let labeller = self.resolved.labeller(labeller_index);
+        let template_refs = labeller.refs("template");
+        let Some(local_template) = self.select_template(&template_refs, total)? else {
+            return Err(ResolutionError(format!(
+                "labeller {:?} has no label template",
+                labeller_name
+            ))
+            .into());
+        };
+        let carrier_global = self.plan[i]
+            .carrier_entry
+            .and_then(|index| self.plan[index].global.clone());
+        let local_pattern = self.resolved.profile.instance(local_template).pattern();
+        let bindings = Bindings {
+            n: self.plan[i].raw_value.clone(),
+            pn: parent_hier.clone(),
+            h: self.plan[i].hierarchical.clone(),
+            parent: carrier_global,
+            self_: None,
+            labels: &self.labels_input,
+        };
+        let local = render(&local_pattern, &bindings)?;
+        let global_refs = labeller.refs("global_template");
+        let global = if global_refs.is_empty() {
+            local.clone()
+        } else {
+            let global_template = self
+                .select_template(&global_refs, total)?
+                .expect("global templates non-empty");
+            let global_pattern = self.resolved.profile.instance(global_template).pattern();
             let bindings = Bindings {
-                n: self.plan[i].raw_value.clone(),
-                pn: parent_hier.clone(),
-                h: self.plan[i].hierarchical.clone(),
-                parent: carrier_global,
-                self_: None,
-                labels: &self.labels_input,
+                self_: Some(local.clone()),
+                ..bindings
             };
-            let local = render(&local_pattern, &bindings)?;
-            let global_refs = labeller.refs("global_template");
-            let global = if global_refs.is_empty() {
-                local.clone()
-            } else {
-                let global_template = self
-                    .select_template(&global_refs, total)?
-                    .expect("global templates non-empty");
-                let global_pattern = self.resolved.profile.instance(global_template).pattern();
-                let bindings = Bindings {
-                    self_: Some(local.clone()),
-                    ..bindings
-                };
-                render(&global_pattern, &bindings)?
+            render(&global_pattern, &bindings)?
+        };
+        let entry = &mut self.plan[i];
+        entry.local = Some(local);
+        entry.global = Some(global);
+        Ok(())
+    }
+
+    /// Rebuilds the run's outputs — the document-order result and the
+    /// id-keyed map — from the rendered plan entries.
+    fn rebuild_result(&mut self) {
+        self.result = Result::new();
+        self.labels = HashMap::new();
+        for entry in &self.plan {
+            let (Some(local), Some(global)) = (entry.local.clone(), entry.global.clone()) else {
+                continue;
             };
-            let entry = &mut self.plan[i];
-            entry.local = Some(local.clone());
-            entry.global = Some(global.clone());
             let label = Label {
                 value: local.clone(),
                 reference: global.clone(),
@@ -2439,15 +2547,271 @@ impl Engine {
                         sequence_value: entry.raw_value.clone(),
                         position: entry.position,
                         labeller_id: entry.labeller_id.clone(),
-                        content_element: if entry.element_id.is_empty() {
-                            None
-                        } else {
-                            Some(entry.element_id.clone())
-                        },
+                        content_element: Some(entry.element_id.clone()),
                     },
                 );
             }
         }
-        Ok(())
+    }
+
+    /// The checkpoint of the last labeling run: the plan keyed by
+    /// element path, the tree mirror and the counter state at the end
+    /// (kaleidl/kaleidl-rs#91). `None` before the first `label`.
+    pub fn checkpoint(&self) -> Option<Checkpoint> {
+        self.snapshot.as_ref().map(|root| Checkpoint {
+            paths: self.paths.clone(),
+            counts: self.counts.clone(),
+            totals: self.totals.clone(),
+            root: root.clone(),
+        })
+    }
+
+    /// Relabels one replaced subtree from the checkpoint the last
+    /// `label` (or `relabel`) left (kaleidl/kaleidl-rs#91).
+    ///
+    /// `path` is the child-index path of the replaced element from the
+    /// tree root (`[1, 0]` is the first child of the root's second
+    /// child), `subtree` its new content. The rest of the tree is not
+    /// walked again: the subtree is planned from the counters as they
+    /// stood at its entry, the counters are replayed over the entries
+    /// after it, and only the entries whose counters, hierarchical path,
+    /// carrier label or key count changed are rendered again. The result
+    /// is the same as a full [`Engine::label`] of the edited tree.
+    pub fn relabel(
+        &mut self,
+        path: &[usize],
+        subtree: &Element,
+    ) -> std::result::Result<&mut Self, Error> {
+        if self.snapshot.is_none() {
+            return Err(Error::Other(
+                "relabel requires a completed label()".to_string(),
+            ));
+        }
+
+        // 1. The ancestor frames, from the snapshot at `path`; a path the
+        //    labeled tree does not have is an error.
+        let mut ancestors: Vec<Frame> = Vec::new();
+        {
+            let root = self.snapshot.as_ref().expect("snapshot checked above");
+            let mut node = root;
+            let mut prefix: Vec<usize> = Vec::new();
+            for &index in path {
+                let entry = self.paths.binary_search(&prefix).ok();
+                ancestors.push(Frame {
+                    addr: node.addr,
+                    declared: node.context.clone(),
+                    entry,
+                });
+                node = node.children.get(index).ok_or_else(|| {
+                    Error::Other(format!("relabel path {path:?} is not in the labeled tree"))
+                })?;
+                prefix.push(index);
+            }
+        }
+
+        // 2. The plan range the replaced subtree occupies: the entries
+        //    whose path has `path` as a prefix (contiguous — the plan is
+        //    in document order, which is the lexicographic path order).
+        let inside = |p: &[usize]| p.len() >= path.len() && p[..path.len()] == *path;
+        let start = self
+            .paths
+            .partition_point(|p| !inside(p.as_slice()) && p.as_slice() < path);
+        let end = start
+            + self.paths[start..]
+                .iter()
+                .take_while(|p| inside(p.as_slice()))
+                .count();
+        let old_range_len = end - start;
+
+        // 3. The counter state at the subtree's entry (the entries before
+        //    it replayed), and the final counts before the edit, to tell
+        //    which entries' template conditions move.
+        let mut pre_counts = HashMap::new();
+        let mut pre_totals = HashMap::new();
+        replay_counters(&self.plan[..start], &mut pre_counts, &mut pre_totals);
+        let old_final_counts = self.counts.clone();
+
+        // 4. Walk the new subtree from the state before the old one. The
+        //    new entries append to the plan (and to `paths`); the
+        //    ancestors' indices into the plan are below `start`, so they
+        //    stay valid.
+        self.counts = pre_counts;
+        self.totals = pre_totals;
+        let old_plan_len = self.plan.len();
+        {
+            let mut sub_path: Vec<usize> = path.to_vec();
+            self.walk(subtree, &mut ancestors, &mut sub_path)?;
+        }
+        let added = self.plan.len() - old_plan_len;
+
+        // 5. Splice the new entries over the old range and remap the
+        //    entry indices the entries carry.
+        let new_entries: Vec<Entry> = self.plan.split_off(old_plan_len);
+        let new_paths: Vec<Vec<usize>> = self.paths.split_off(old_plan_len);
+        self.plan.splice(start..end, new_entries);
+        self.paths.splice(start..end, new_paths);
+        let remap = |i: usize| -> Option<usize> {
+            if i < start {
+                Some(i)
+            } else if i < old_plan_len {
+                if i < end {
+                    None
+                } else {
+                    Some(i - old_range_len + added)
+                }
+            } else {
+                Some(start + (i - old_plan_len))
+            }
+        };
+        for entry in &mut self.plan {
+            entry.carrier_entry = entry.carrier_entry.and_then(remap);
+            entry.parent_entry = entry.parent_entry.and_then(remap);
+        }
+
+        // 6. Replay the counters over the entries after the subtree:
+        //    positions, raw values and hierarchical paths that moved are
+        //    recomputed; entries whose data did not move keep theirs.
+        let mut needs_render = vec![false; self.plan.len()];
+        for flag in needs_render.iter_mut().take(start + added).skip(start) {
+            *flag = true;
+        }
+        for (i, flag) in needs_render.iter_mut().enumerate().skip(start + added) {
+            let parent_hier = self.plan[i]
+                .parent_entry
+                .and_then(|pi| self.plan[pi].hierarchical.clone());
+            let labeller_name = self.plan[i].labeller_name.clone();
+            let carrier = self.plan[i].carrier_object_id;
+            let (position, raw_value) = if self.plan[i].position.is_some() {
+                let sequence_ref = self
+                    .resolved
+                    .labeller(self.plan[i].labeller_index)
+                    .ref_("sequence");
+                let position =
+                    self.increment_counter(carrier, &labeller_name, parent_hier.as_deref());
+                let raw_value = self.sequence_raw(&sequence_ref, position)?;
+                (Some(position), raw_value)
+            } else {
+                let raw_value = self.plan[i].raw_value.clone();
+                if let Some(number) = raw_value.as_deref() {
+                    self.take_explicit(carrier, &labeller_name, parent_hier.as_deref(), number);
+                }
+                (None, raw_value)
+            };
+            let separator = self.plan[i].separator.clone();
+            let hierarchical = join_hierarchical(&parent_hier, &raw_value, &separator);
+            let entry = &mut self.plan[i];
+            if entry.parent_hier != parent_hier
+                || entry.position != position
+                || entry.raw_value != raw_value
+                || entry.hierarchical != hierarchical
+            {
+                *flag = true;
+            }
+            entry.parent_hier = parent_hier;
+            entry.position = position;
+            entry.raw_value = raw_value;
+            entry.hierarchical = hierarchical;
+        }
+
+        // 7. Any entry whose counter key's final count changed (the
+        //    template conditions select by the final count) renders again
+        //    too — the entries before the subtree included.
+        for (i, flag) in needs_render.iter_mut().enumerate() {
+            if *flag {
+                continue;
+            }
+            let key = (
+                self.plan[i].carrier_object_id,
+                self.plan[i].labeller_name.clone(),
+                self.plan[i].parent_hier.clone().unwrap_or_default(),
+            );
+            if old_final_counts.get(&key) != self.counts.get(&key) {
+                *flag = true;
+            }
+        }
+
+        // 8. Render the affected entries; an entry whose carrier's label
+        //    changed renders again as well (its `%parent` moved).
+        let mut old_globals: Vec<Option<String>> =
+            self.plan.iter().map(|e| e.global.clone()).collect();
+        loop {
+            for (i, flag) in needs_render.iter().enumerate() {
+                if *flag {
+                    self.render_entry(i)?;
+                }
+            }
+            let mut propagated = false;
+            for (j, old) in old_globals.iter_mut().enumerate() {
+                if *old != self.plan[j].global {
+                    *old = self.plan[j].global.clone();
+                    for (i, flag) in needs_render.iter_mut().enumerate() {
+                        if !*flag && self.plan[i].carrier_entry == Some(j) {
+                            *flag = true;
+                            propagated = true;
+                        }
+                    }
+                }
+            }
+            if !propagated {
+                break;
+            }
+        }
+        self.rebuild_result();
+
+        // 9. Splice the subtree into the snapshot for the next relabel.
+        let replacement = Snapshot::new(subtree);
+        if let Some(root) = self.snapshot.as_mut() {
+            splice_snapshot(root, path, replacement)?;
+        }
+        Ok(self)
+    }
+}
+
+/// Replays the counter steps of `entries` — what the walk did to
+/// `counts` and `totals` — so a relabel can rebuild the state at any
+/// point of the plan.
+fn replay_counters(
+    entries: &[Entry],
+    counts: &mut HashMap<(usize, String, String), usize>,
+    totals: &mut HashMap<(usize, String, String), usize>,
+) {
+    for entry in entries {
+        let key = (
+            entry.carrier_object_id,
+            entry.labeller_name.clone(),
+            entry.parent_hier.clone().unwrap_or_default(),
+        );
+        *counts.entry(key.clone()).or_insert(0) += 1;
+        if entry.position.is_some() {
+            let n = totals.get(&key).copied().unwrap_or(0) + 1;
+            totals.insert(key, n);
+        } else if let Some(raw) = entry.raw_value.as_deref() {
+            if !raw.is_empty() && raw.bytes().all(|b| b.is_ascii_digit()) {
+                if let Ok(position) = raw.parse::<usize>() {
+                    totals.insert(key, position);
+                }
+            }
+        }
+    }
+}
+
+/// Replaces the snapshot node at `path`; a path the snapshot does not
+/// have is an error.
+fn splice_snapshot(
+    node: &mut Snapshot,
+    path: &[usize],
+    replacement: Snapshot,
+) -> std::result::Result<(), Error> {
+    match path.split_first() {
+        None => {
+            *node = replacement;
+            Ok(())
+        }
+        Some((&index, rest)) => {
+            let child = node.children.get_mut(index).ok_or_else(|| {
+                Error::Other(format!("relabel path {path:?} is not in the labeled tree"))
+            })?;
+            splice_snapshot(child, rest, replacement)
+        }
     }
 }
