@@ -86,7 +86,10 @@ behind each label, not only its two rendered forms.
 The repository also carries the tools that generate and check the shared
 worked documents: `gen_vectors`, `check_realization`, `coverage`,
 `manifest` (the provenance of every label, printed as JSON), `bench`
-(the timing table of the vector documents) and `lint` (the profile
+(the timing table of the vector documents), `relabel` (the fuzzer's
+incremental-relabel check: the deterministic edit relabeled through
+`Session::relabel` and held to a full label of the edited tree) and
+`lint` (the profile
 lint: `kaleidl::lint(&profile)` / `Profile::lint()` — instances no path
 from the style reaches, contexts no labeller labels in, labellers
 without a template, duplicate labeller ids, sequences shadowing a
