@@ -16,8 +16,10 @@
 //! lookups, and `Element` completeness (`definition`, `add_child`,
 //! depth-first iteration).
 
+pub mod lint;
 pub mod lml;
 
+pub use lint::{lint, Finding};
 pub use lml::{
     load_lml, load_lml_file, profile_from_lml_tree, profile_to_lml, write_instance, LmlError,
     LML_ARTIFACT, LML_ARTIFACT_CHECKSUM,
