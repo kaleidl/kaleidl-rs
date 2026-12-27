@@ -7,6 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `manifest` bin (kaleidl/kaleidl-rs#85): the provenance of every label —
+  one JSON entry per labeled element id, in document order, carrying the
+  full label record: `assignment` (the gem's `value`), `reference`,
+  `hierarchical` (the ancestor-chain path), `sequence_value`,
+  `position` (1-based among like-labeled siblings) and `labeller_id`
+  (`manifest <profile.lml|profile.yaml> <document.json> [labels.json]`).
 - `wasm/` — the `kaleidl-wasm` crate (kaleidl/kaleidl-rs#79, first
   step): wasm-bindgen bindings over the core — `version()`,
   `label(profile, document_json, labels_json?)` returning the labels

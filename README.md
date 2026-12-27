@@ -79,7 +79,10 @@ A runnable quickstart lives in [`examples/quickstart.rs`](examples/quickstart.rs
 `value` is the label on the element; `reference` is how other elements
 cite it. Nested sections chain through their parents (`1.1`, `A.1.2`, …).
 The repository also carries the tools that generate and check the shared
-worked documents: `gen_vectors`, `check_realization`, `coverage`.
+worked documents: `gen_vectors`, `check_realization`, `coverage`, and
+`manifest` (the provenance of every label: assignment, reference,
+hierarchical path, sequence value, position and labeller id, per
+element).
 
 The same worked documents are run against every runtime on every change —
 the labels are identical across platforms.
