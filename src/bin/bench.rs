@@ -9,6 +9,9 @@
 //! * YAML load — `load_profile` on the `.yaml` realization
 //! * LML load — `load_profile` on the `.lml` realization (the SSOT, the
 //!   parsanol grammar)
+//! * compiled load — `load_profile_compiled` on the profile compiled
+//!   once by `profile_to_compiled` (kaleidl/kaleidl-rs#86): the cache
+//!   form, no grammar
 //! * engine + label — `Engine::new(profile.clone(), labels.clone())`
 //!   followed by `label(&tree)` on a fresh engine, so one case is
 //!   labelled per run like a real caller
@@ -197,8 +200,8 @@ fn main() {
     }
 
     let vectors = format!("{}/vectors", env!("CARGO_MANIFEST_DIR"));
-    println!("| vector | elements | YAML load (µs) | LML load (µs) | engine + label (µs) | total YAML (µs) | total LML (µs) |");
-    println!("| --- | ---: | ---: | ---: | ---: | ---: | ---: |");
+    println!("| vector | elements | YAML load (µs) | LML load (µs) | compiled load (µs) | engine + label (µs) | total YAML (µs) | total LML (µs) |");
+    println!("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
     let (mut sum_engine, mut sum_total_yaml, mut sum_total_lml, mut rows) = (0.0, 0.0, 0.0, 0usize);
     for case in CASES {
         let label = format!("{} → {}", case.profile, case.document);
@@ -223,7 +226,10 @@ fn main() {
         };
         let profile_yaml = kaleidl::load_profile(&yaml_path)
             .unwrap_or_else(|err| fail(&format!("{yaml_path}: {err}")));
-        kaleidl::load_profile(&lml_path).unwrap_or_else(|err| fail(&format!("{lml_path}: {err}")));
+        let profile_lml = kaleidl::load_profile(&lml_path)
+            .unwrap_or_else(|err| fail(&format!("{lml_path}: {err}")));
+        let compiled = kaleidl::profile_to_compiled(&profile_lml)
+            .unwrap_or_else(|err| fail(&format!("{lml_path}: compile failed: {err}")));
 
         let yaml_us = mean_us(iterations, || {
             let profile = kaleidl::load_profile(&yaml_path).unwrap();
@@ -231,6 +237,10 @@ fn main() {
         });
         let lml_us = mean_us(iterations, || {
             let profile = kaleidl::load_profile(&lml_path).unwrap();
+            std::hint::black_box(&profile);
+        });
+        let compiled_us = mean_us(iterations, || {
+            let profile = kaleidl::load_profile_compiled(&compiled).unwrap();
             std::hint::black_box(&profile);
         });
         let engine_label_us = mean_us(iterations, || {
@@ -251,7 +261,7 @@ fn main() {
             std::hint::black_box(engine.result().label_for(&tree));
         });
         println!(
-            "| {label} | {} | {yaml_us:.1} | {lml_us:.1} | {engine_label_us:.1} | {total_yaml_us:.1} | {total_lml_us:.1} |",
+            "| {label} | {} | {yaml_us:.1} | {lml_us:.1} | {compiled_us:.1} | {engine_label_us:.1} | {total_yaml_us:.1} | {total_lml_us:.1} |",
             count_elements(&tree)
         );
         sum_engine += engine_label_us;
@@ -261,7 +271,7 @@ fn main() {
     }
     if rows > 0 {
         println!(
-            "| **mean** | | | | {:.1} | {:.1} | {:.1} |",
+            "| **mean** | | | | | {:.1} | {:.1} | {:.1} |",
             sum_engine / rows as f64,
             sum_total_yaml / rows as f64,
             sum_total_lml / rows as f64

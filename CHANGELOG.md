@@ -7,6 +7,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Compiled profiles (kaleidl/kaleidl-rs#86, first step):
+  `profile_to_compiled(&Profile)` writes the cache form — a compact JSON
+  envelope, `kaleidl-profile-compiled/1` beside the instance list — and
+  `load_profile_compiled(bytes)` restores the identical `Profile`
+  without the grammar, refusing an unknown schema tag and anything the
+  loaders refuse. `Profile` and `Instance` now derive `Serialize`. The
+  `bench` bin gains a "compiled load" column: about 100× faster than the
+  LML load on the ISO/IEC profile (161 µs vs 16.7 ms), 8× faster than
+  YAML (1.3 ms). `tests/compiled_profile.rs` round-trips every vector
+  profile in both realizations, labels the golden tree from a compiled
+  profile byte-exact, and pins the rejections.
 - Explainable labels (kaleidl/kaleidl-rs#85): `Label::manifest()` — one
   label's full record as JSON (`assignment` (the gem's `value`),
   `reference`, `hierarchical` (the ancestor-chain path), `sequence_value`,
