@@ -99,6 +99,25 @@ types, malformed or unresolved `{ref:}` references, YAML aliases or
 custom tags, and repeated mapping keys. Failures surface as `Error::Parse`
 for shape rejections or `Error::Resolution` for an undefined reference.
 
+## Compiled profiles
+
+Parsing the LML realization runs the grammar — the slowest phase of a
+cold run (about 100× the compiled form in the `bench` table). A profile
+that does not change between runs can be compiled once and loaded
+without the grammar (kaleidl/kaleidl-rs#86):
+
+```rust
+let bytes = kaleidl::profile_to_compiled(&profile)?;        // compact JSON
+let again = kaleidl::load_profile_compiled(&bytes)?;        // the identical Profile
+```
+
+The form is an envelope — `kaleidl-profile-compiled/1` beside the
+instance list — and `load_profile_compiled` refuses any other tag and
+anything the loaders refuse (a duplicate name, a malformed or unresolved
+`{ref:}`), so a stale or hand-edited cache never labels differently from
+its source: the round trip is `Profile`-equal for every vector profile,
+and a compiled profile reproduces the golden-tree labels byte-exact.
+
 ## WebAssembly
 
 `wasm/` is the `kaleidl-wasm` crate: wasm-bindgen bindings over the same

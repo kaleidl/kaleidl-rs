@@ -23,7 +23,7 @@ pub use lml::{
     LML_ARTIFACT, LML_ARTIFACT_CHECKSUM,
 };
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 /// Loads a LADL profile from a file path, dispatching on the file
@@ -58,6 +58,53 @@ pub fn load_yaml(source: &str) -> std::result::Result<Profile, Error> {
     let instances = yaml_instances(&value)?;
     validate_instance_list(&instances)?;
     Ok(Profile { instances })
+}
+
+/// The schema tag of the compiled-profile form (kaleidl/kaleidl-rs#86):
+/// `profile_to_compiled` writes it, `load_profile_compiled` refuses any
+/// other value.
+pub const COMPILED_PROFILE_SCHEMA: &str = "kaleidl-profile-compiled/1";
+
+/// The compiled-profile envelope: the schema tag beside the instance
+/// list the loaders produce.
+#[derive(Serialize, Deserialize)]
+struct CompiledProfile {
+    schema: String,
+    instances: Vec<Instance>,
+}
+
+/// Compiles a profile into the cache form (kaleidl/kaleidl-rs#86): a
+/// compact JSON envelope the loaders read without the grammar —
+/// `load_profile_compiled` restores the identical [`Profile`]. The
+/// instance list is the loader's own data, so a compiled profile labels
+/// exactly like the source it was compiled from.
+pub fn profile_to_compiled(profile: &Profile) -> std::result::Result<Vec<u8>, Error> {
+    let compiled = CompiledProfile {
+        schema: COMPILED_PROFILE_SCHEMA.to_string(),
+        instances: profile.instances.clone(),
+    };
+    serde_json::to_vec(&compiled)
+        .map_err(|err| parse_failure(format!("compiled profile write failed: {err}")))
+}
+
+/// Loads a compiled profile (the inverse of [`profile_to_compiled`]).
+/// Rejects bytes that are not a compiled profile, an unknown schema tag
+/// (a compiled file from another version), and anything the loaders
+/// refuse — duplicate instance names, malformed references, unresolved
+/// references — with the same validation as [`load_yaml`].
+pub fn load_profile_compiled(bytes: &[u8]) -> std::result::Result<Profile, Error> {
+    let compiled: CompiledProfile = serde_json::from_slice(bytes)
+        .map_err(|err| parse_failure(format!("compiled profile parse failed: {err}")))?;
+    if compiled.schema != COMPILED_PROFILE_SCHEMA {
+        return Err(parse_failure(format!(
+            "unsupported compiled profile schema {:?} (expected {:?})",
+            compiled.schema, COMPILED_PROFILE_SCHEMA
+        )));
+    }
+    validate_instance_list(&compiled.instances)?;
+    Ok(Profile {
+        instances: compiled.instances,
+    })
 }
 
 fn parse_failure(message: impl Into<String>) -> Error {
@@ -402,7 +449,7 @@ fn load_yaml_file(path: &str) -> std::result::Result<Profile, Error> {
     load_yaml(&source)
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Instance {
     pub name: String,
     #[serde(rename = "type")]
@@ -467,7 +514,7 @@ impl Instance {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Profile {
     /// The instance list in declaration order; later declarations of
     /// the same name override earlier ones (the first position wins).
