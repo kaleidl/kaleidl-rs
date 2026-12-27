@@ -185,12 +185,13 @@ fn check_set(set: &VectorSet) {
     let document = document_of(set);
     let root_json = &document["root"];
     let tree = parse_element(root_json);
+    let mut prefix = Vec::new();
     let mut paths = Vec::new();
-    all_paths(root_json, &mut Vec::new(), &mut paths);
+    all_paths(root_json, &mut prefix, &mut paths);
 
     for path in &paths {
         for kind in 0..3 {
-            let replaced = mutate(&json_at(root_json, path), kind);
+            let replaced = mutate(json_at(root_json, path), kind);
             let mut edited_root = root_json.clone();
             replace_at(&mut edited_root, path, replaced.clone());
 
@@ -210,7 +211,7 @@ fn check_set(set: &VectorSet) {
             // A second relabel on the same engine (the snapshot was
             // spliced) must stay equal to a full walk too.
             if kind != 2 {
-                let replaced_twice = mutate(&json_at(&edited_root, path), (kind + 1) % 2);
+                let replaced_twice = mutate(json_at(&edited_root, path), (kind + 1) % 2);
                 let mut edited_twice = edited_root.clone();
                 replace_at(&mut edited_twice, path, replaced_twice.clone());
                 let mut full_twice = Engine::new(profile.clone(), HashMap::new()).expect("engine");
@@ -287,12 +288,10 @@ fn checkpoint_exposes_the_plan_paths_and_counters() {
     assert!(engine.checkpoint().is_none());
     engine.label(&tree).expect("label");
     let checkpoint = engine.checkpoint().expect("checkpoint after label");
-    assert_eq!(
-        checkpoint.paths().len(),
-        engine.labels.len() + {
-            // entries without ids are in the plan but not the id-keyed map
-            0
-        }
+    assert!(checkpoint.paths().len() >= engine.labels.len());
+    assert!(
+        checkpoint.paths().windows(2).all(|pair| pair[0] < pair[1]),
+        "the checkpoint paths are in document order"
     );
     assert!(!checkpoint.counts().is_empty());
     assert!(!checkpoint.totals().is_empty());

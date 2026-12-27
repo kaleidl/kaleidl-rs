@@ -2675,7 +2675,7 @@ impl Engine {
         for flag in needs_render.iter_mut().take(start + added).skip(start) {
             *flag = true;
         }
-        for i in start + added..self.plan.len() {
+        for (i, flag) in needs_render.iter_mut().enumerate().skip(start + added) {
             let parent_hier = self.plan[i]
                 .parent_entry
                 .and_then(|pi| self.plan[pi].hierarchical.clone());
@@ -2705,7 +2705,7 @@ impl Engine {
                 || entry.raw_value != raw_value
                 || entry.hierarchical != hierarchical
             {
-                needs_render[i] = true;
+                *flag = true;
             }
             entry.parent_hier = parent_hier;
             entry.position = position;
@@ -2716,8 +2716,8 @@ impl Engine {
         // 7. Any entry whose counter key's final count changed (the
         //    template conditions select by the final count) renders again
         //    too — the entries before the subtree included.
-        for i in 0..self.plan.len() {
-            if needs_render[i] {
+        for (i, flag) in needs_render.iter_mut().enumerate() {
+            if *flag {
                 continue;
             }
             let key = (
@@ -2726,7 +2726,7 @@ impl Engine {
                 self.plan[i].parent_hier.clone().unwrap_or_default(),
             );
             if old_final_counts.get(&key) != self.counts.get(&key) {
-                needs_render[i] = true;
+                *flag = true;
             }
         }
 
@@ -2735,18 +2735,18 @@ impl Engine {
         let mut old_globals: Vec<Option<String>> =
             self.plan.iter().map(|e| e.global.clone()).collect();
         loop {
-            for i in 0..self.plan.len() {
-                if needs_render[i] {
+            for (i, flag) in needs_render.iter().enumerate() {
+                if *flag {
                     self.render_entry(i)?;
                 }
             }
             let mut propagated = false;
-            for j in 0..self.plan.len() {
-                if old_globals[j] != self.plan[j].global {
-                    old_globals[j] = self.plan[j].global.clone();
-                    for i in 0..self.plan.len() {
-                        if !needs_render[i] && self.plan[i].carrier_entry == Some(j) {
-                            needs_render[i] = true;
+            for (j, old) in old_globals.iter_mut().enumerate() {
+                if *old != self.plan[j].global {
+                    *old = self.plan[j].global.clone();
+                    for (i, flag) in needs_render.iter_mut().enumerate() {
+                        if !*flag && self.plan[i].carrier_entry == Some(j) {
+                            *flag = true;
                             propagated = true;
                         }
                     }
