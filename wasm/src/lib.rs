@@ -15,6 +15,9 @@
 //!   record (`{ "id": { "assignment", "reference", "hierarchical",
 //!   "sequence_value", "position", "labeller_id" } }`), in document
 //!   order (kaleidl/kaleidl-rs#85)
+//! * [`compile_profile`] — the compiled cache form of a profile,
+//!   [`label_compiled`] / [`manifest_compiled`] label from it without
+//!   the grammar (kaleidl/kaleidl-rs#92)
 //!
 //! Build: `cargo build --manifest-path wasm/Cargo.toml --target
 //! wasm32-unknown-unknown --release`. The JSON helpers are plain Rust
@@ -60,12 +63,11 @@ fn load_profile_source(source: &str) -> Result<kaleidl::Profile, String> {
 /// the tree is still in place — `Result::label_for` matches elements by
 /// address, so the tree must not move before the lookup.
 fn with_labeled<T>(
-    profile_source: &str,
+    profile: kaleidl::Profile,
     document_json: &str,
     labels_json: Option<&str>,
     f: impl FnOnce(&kaleidl::Element, &kaleidl::Result) -> T,
 ) -> Result<T, String> {
-    let profile = load_profile_source(profile_source)?;
     let document: serde_json::Value = serde_json::from_str(document_json)
         .map_err(|err| format!("document parse failed: {err}"))?;
     let root = document.get("root").unwrap_or(&document);
@@ -82,40 +84,93 @@ fn with_labeled<T>(
 }
 
 fn label_json(
-    profile_source: &str,
+    profile: kaleidl::Profile,
     document_json: &str,
     labels_json: Option<&str>,
 ) -> Result<String, String> {
-    with_labeled(
-        profile_source,
-        document_json,
-        labels_json,
-        |tree, result| {
-            let mut out = serde_json::Map::new();
-            for element in tree.iter() {
-                if element.id.is_empty() {
-                    continue;
-                }
-                if let Some(label) = result.label_for(element) {
-                    out.insert(
+    with_labeled(profile, document_json, labels_json, |tree, result| {
+        let mut out = serde_json::Map::new();
+        for element in tree.iter() {
+            if element.id.is_empty() {
+                continue;
+            }
+            if let Some(label) = result.label_for(element) {
+                out.insert(
                     element.id.clone(),
                     serde_json::json!({ "assignment": label.value, "reference": label.reference }),
                 );
-                }
             }
-            serde_json::to_string(&serde_json::Value::Object(out)).map_err(|err| err.to_string())
-        },
-    )?
+        }
+        serde_json::to_string(&serde_json::Value::Object(out)).map_err(|err| err.to_string())
+    })?
 }
 
 fn manifest_json(
-    profile_source: &str,
+    profile: kaleidl::Profile,
     document_json: &str,
     labels_json: Option<&str>,
 ) -> Result<String, String> {
-    with_labeled(profile_source, document_json, labels_json, |_, result| {
+    with_labeled(profile, document_json, labels_json, |_, result| {
         result.manifest_json()
     })
+}
+
+/// Loads a compiled profile envelope (kaleidl/kaleidl-rs#86).
+fn load_compiled(compiled: &str) -> Result<kaleidl::Profile, String> {
+    kaleidl::load_profile_compiled(compiled.as_bytes()).map_err(|err| err.to_string())
+}
+
+fn compile_profile_json(profile_source: &str) -> Result<String, String> {
+    let profile = load_profile_source(profile_source)?;
+    let bytes = kaleidl::profile_to_compiled(&profile).map_err(|err| err.to_string())?;
+    String::from_utf8(bytes).map_err(|err| err.to_string())
+}
+
+fn label_compiled_json(
+    compiled: &str,
+    document_json: &str,
+    labels_json: Option<&str>,
+) -> Result<String, String> {
+    let profile = load_compiled(compiled)?;
+    label_json(profile, document_json, labels_json)
+}
+
+fn manifest_compiled_json(
+    compiled: &str,
+    document_json: &str,
+    labels_json: Option<&str>,
+) -> Result<String, String> {
+    let profile = load_compiled(compiled)?;
+    manifest_json(profile, document_json, labels_json)
+}
+
+/// A compiled profile for the browser (kaleidl/kaleidl-rs#86,
+/// kaleidl/kaleidl-rs#92): the cache form of the profile source — the
+/// grammar is skipped on every later [`label_compiled`] /
+/// [`manifest_compiled`] call.
+#[wasm_bindgen]
+pub fn compile_profile(profile_source: &str) -> Result<String, JsValue> {
+    compile_profile_json(profile_source).map_err(js_error)
+}
+
+/// [`label`] from a compiled profile (see [`compile_profile`]).
+#[wasm_bindgen]
+pub fn label_compiled(
+    compiled: &str,
+    document_json: &str,
+    labels_json: Option<String>,
+) -> Result<String, JsValue> {
+    label_compiled_json(compiled, document_json, labels_json.as_deref()).map_err(js_error)
+}
+
+/// [`manifest`] from a compiled profile (see [`compile_profile`]).
+#[wasm_bindgen]
+pub fn manifest_compiled(
+    compiled: &str,
+    document_json: &str,
+    labels_json: Option<String>,
+) -> Result<String, JsValue> {
+    manifest_compiled_json(compiled, document_json, labels_json.as_deref()).map_err(js_error)
 }
 
 /// The core version.
@@ -133,6 +188,7 @@ pub fn label(
     document_json: &str,
     labels_json: Option<String>,
 ) -> Result<String, JsValue> {
+    let profile = load_profile_source(profile).map_err(js_error)?;
     label_json(profile, document_json, labels_json.as_deref()).map_err(js_error)
 }
 
@@ -153,6 +209,7 @@ pub fn manifest(
     document_json: &str,
     labels_json: Option<String>,
 ) -> Result<String, JsValue> {
+    let profile = load_profile_source(profile).map_err(js_error)?;
     manifest_json(profile, document_json, labels_json.as_deref()).map_err(js_error)
 }
 
@@ -181,7 +238,8 @@ mod tests {
                 "{}/profiles/iso_iec_label_style.{profile}",
                 vectors()
             ));
-            let out = label_json(&source, &document, None).expect("label runs");
+            let loaded = load_profile_source(&source).expect("profile loads");
+            let out = label_json(loaded, &document, None).expect("label runs");
             let got: serde_json::Value = serde_json::from_str(&out).unwrap();
             assert_eq!(got, expected, "profile realization {profile}");
         }
@@ -197,7 +255,8 @@ mod tests {
         let profile = read(&format!("{}/profiles/vocab-label-style.yaml", vectors()));
         let document = read(&format!("{}/documents/vocab-tree.json", vectors()));
         let labels = read(&format!("{}/documents/labels-fr.json", vectors()));
-        let out = label_json(&profile, &document, Some(&labels)).expect("label runs");
+        let loaded = load_profile_source(&profile).expect("profile loads");
+        let out = label_json(loaded, &document, Some(&labels)).expect("label runs");
         let got: serde_json::Value = serde_json::from_str(&out).unwrap();
         assert_eq!(got, expected);
     }
@@ -211,7 +270,8 @@ mod tests {
         .unwrap();
         let profile = read(&format!("{}/profiles/iso_iec_label_style.yaml", vectors()));
         let document = read(&format!("{}/documents/golden-tree.json", vectors()));
-        let out = manifest_json(&profile, &document, None).expect("manifest runs");
+        let loaded = load_profile_source(&profile).expect("profile loads");
+        let out = manifest_json(loaded, &document, None).expect("manifest runs");
         let got: serde_json::Value = serde_json::from_str(&out).unwrap();
         let by_id = got.as_object().expect("an object");
         assert!(by_id.keys().eq(expected.as_object().unwrap().keys()));
@@ -234,7 +294,38 @@ mod tests {
     }
 
     #[test]
+    fn a_compiled_profile_labels_and_manifests_like_its_source() {
+        let expected: serde_json::Value = serde_json::from_str(&read(&format!(
+            "{}/expected/golden-tree-labels.json",
+            vectors()
+        )))
+        .unwrap();
+        let profile = read(&format!("{}/profiles/iso_iec_label_style.lml", vectors()));
+        let document = read(&format!("{}/documents/golden-tree.json", vectors()));
+        let compiled = compile_profile_json(&profile).expect("compiles");
+        assert!(compiled.contains("kaleidl-profile-compiled/1"));
+        let out = label_compiled_json(&compiled, &document, None).expect("labels");
+        let got: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(got, expected);
+        let from_compiled = manifest_compiled_json(&compiled, &document, None).expect("manifests");
+        let direct = manifest_json(
+            load_profile_source(&profile).expect("loads"),
+            &document,
+            None,
+        )
+        .expect("manifests");
+        assert_eq!(from_compiled, direct);
+        assert!(label_compiled_json(
+            "{\"schema\":\"kaleidl-profile-compiled/2\",\"instances\":[]}",
+            &document,
+            None
+        )
+        .is_err());
+    }
+
+    #[test]
     fn a_broken_profile_is_an_error() {
-        assert!(label_json("not a profile", "{}", None).is_err());
+        assert!(load_profile_source("not a profile").is_err());
+        assert!(load_profile_source("schema: mn112/2\ninstances: []\n").is_err());
     }
 }

@@ -7,6 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- The compiled-profile cache in the wasm crate (kaleidl/kaleidl-rs#92):
+  `compile_profile(profile_source)` writes the `kaleidl-profile-compiled/1`
+  envelope and `label_compiled` / `manifest_compiled` label from it without
+  the grammar — a browser compiles once and labels every document or edit
+  from the compiled text. Tested natively: the compiled labels and manifest
+  equal the source's; a foreign tag is refused.
 - Compiled profiles (kaleidl/kaleidl-rs#86, first step):
   `profile_to_compiled(&Profile)` writes the cache form — a compact JSON
   envelope, `kaleidl-profile-compiled/1` beside the instance list — and
