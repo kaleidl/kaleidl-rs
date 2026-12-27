@@ -914,8 +914,11 @@ impl std::error::Error for SequenceExhaustedError {}
 
 /// The common LADL failure base (the gem's Kaleidl::Error): every
 /// engine and loader failure is one of its typed variants; the inner
-/// types are the `source` of each variant.
+/// types are the `source` of each variant. Non-exhaustive so a new
+/// failure kind is not a breaking change for the runtimes that match
+/// on it (their matches carry a wildcard arm).
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Error {
     Parse(ParseError),
     Resolution(ResolutionError),
@@ -1284,7 +1287,12 @@ fn positional(zero: u32, number: usize) -> String {
         .chars()
         .map(|c| {
             let digit = c.to_digit(10).unwrap_or(0);
-            char::from_u32(zero + digit).expect("a digit code point")
+            // A zero code point whose digits fall outside Unicode (a
+            // non-builtin sequence spec) degrades to the ASCII digit
+            // instead of panicking.
+            zero.checked_add(digit)
+                .and_then(char::from_u32)
+                .unwrap_or(c)
         })
         .collect()
 }
@@ -1549,10 +1557,12 @@ fn format_configured(fmt: &str, number: usize) -> std::result::Result<String, Er
             Ok(out)
         }
         "positional" => {
-            let zero = spec
-                .get("zero")
-                .and_then(serde_json::Value::as_u64)
-                .unwrap_or(0) as u32;
+            let zero = match spec.get("zero").and_then(serde_json::Value::as_u64) {
+                Some(value) => u32::try_from(value).map_err(|_| {
+                    Error::Other(format!("sequence zero {value} is not a Unicode code point"))
+                })?,
+                None => 0,
+            };
             Ok(positional(zero, number))
         }
         "enclosed" => enclosed_number(fmt, spec, number),

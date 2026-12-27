@@ -84,8 +84,9 @@ and `result.manifest()` (or `result.manifest_json()`) gives every labeled
 element's record keyed by element id, in document order: the provenance
 behind each label, not only its two rendered forms.
 The repository also carries the tools that generate and check the shared
-worked documents: `gen_vectors`, `check_realization`, `coverage`, and
-`manifest` (the provenance of every label, printed as JSON).
+worked documents: `gen_vectors`, `check_realization`, `coverage`,
+`manifest` (the provenance of every label, printed as JSON) and `bench`
+(the timing table of the vector documents).
 
 The same worked documents are run against every runtime on every change —
 the labels are identical across platforms.
