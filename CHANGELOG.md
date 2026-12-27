@@ -7,6 +7,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Incremental relabel (kaleidl/kaleidl-rs#91, core): `Engine::relabel(path,
+  subtree)` re-labels one replaced subtree from the checkpoint the last
+  `label` (or `relabel`) left — the subtree is planned from the counters
+  as they stood at its entry, the counters are replayed over the entries
+  after it, and only the entries whose counters, hierarchical path,
+  carrier label or key count changed are rendered again;
+  `Engine::checkpoint()` exposes the plan keyed by element path and the
+  counter state of the last run. The walk keys its ancestors by address
+  (a real element's or the snapshot's), so a relabel needs no `&Element`
+  for the unchanged part of the tree. `tests/relabel.rs` checks that
+  `relabel` equals a full `label` of the edited tree — labels, the
+  document-order result and the manifest — for every subtree of fifteen
+  vector sets, three edits each, and chained relabels. Bindings (Ruby,
+  Python, TypeScript), the LSP and playground consumers and the fuzzer's
+  `--relabel` mode follow.
 - The wasm npm package (kaleidl/kaleidl-rs#79): `wasm/npm-package.json`
   is the manifest of the generated `wasm/pkg` directory (name
   `kaleidl-wasm`, ESM entry `kaleidl_wasm.js`, types
