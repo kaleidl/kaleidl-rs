@@ -1184,13 +1184,22 @@ pub fn resolve_message(
     value: &str,
     bindings: &Bindings,
 ) -> std::result::Result<String, ResolutionError> {
+    let messages = catalog_messages(bindings.labels)?;
+    resolve_message_with(value, bindings, &messages)
+}
+
+/// [`resolve_message`] over an already-parsed catalog.
+fn resolve_message_with(
+    value: &str,
+    bindings: &Bindings,
+    messages: &HashMap<String, rhoella::Message>,
+) -> std::result::Result<String, ResolutionError> {
     let locale = bindings
         .labels
         .get("_locale")
         .cloned()
         .unwrap_or_else(|| "en".into());
-    let messages = catalog_messages(bindings.labels)?;
-    check_catalog(value, &messages)?;
+    check_catalog(value, messages)?;
     let vars: HashMap<String, String> = [
         ("n", bindings.n.clone().unwrap_or_default()),
         ("pn", bindings.pn.clone().unwrap_or_default()),
@@ -1200,7 +1209,7 @@ pub fn resolve_message(
     .into_iter()
     .map(|(k, v)| (k.to_string(), v))
     .collect();
-    rhoella::format_with_options(value, &vars, &messages, &locale, false)
+    rhoella::format_with_options(value, &vars, messages, &locale, false)
         .map_err(|err| ResolutionError(format!("catalog resolution failed: {err}")))
 }
 
@@ -1210,6 +1219,17 @@ pub fn resolve_message(
 /// Runtime::Renderer.render). A `%n`/`%pn`/`%h` placeholder with no
 /// value bound is a profile error.
 pub fn render(pattern: &str, b: &Bindings) -> std::result::Result<String, ResolutionError> {
+    let messages = catalog_messages(b.labels)?;
+    render_with_catalog(pattern, b, &messages)
+}
+
+/// [`render`] over an already-parsed catalog — the engine's render
+/// path, which shares one parse across every entry.
+fn render_with_catalog(
+    pattern: &str,
+    b: &Bindings,
+    messages: &HashMap<String, rhoella::Message>,
+) -> std::result::Result<String, ResolutionError> {
     const TOKENS: [(&str, &str); 5] = [
         ("%pn", "pn"),
         ("%parent", "parent"),
@@ -1259,7 +1279,7 @@ pub fn render(pattern: &str, b: &Bindings) -> std::result::Result<String, Resolu
                         .map(String::as_str)
                         .or_else(|| label_vocabulary(inner));
                     match label {
-                        Some(v) => out.push_str(&resolve_message(v, b)?),
+                        Some(v) => out.push_str(&resolve_message_with(v, b, messages)?),
                         None => {
                             return Err(ResolutionError(format!(
                                 "template {:?} uses {{{}}} but the key is in \
@@ -2086,6 +2106,12 @@ pub struct Engine {
     counts: HashMap<(usize, String, String), usize>,
     result: Result,
     pub labels: HashMap<String, Label>,
+    /// The host label catalog parsed once per engine (kaleidl/kaleidl-rs#96):
+    /// `{key}` tokens resolved it per token per element before, which
+    /// rebuilt and re-parsed the whole vocabulary each time. The labels
+    /// input is fixed for the engine's life, so the parse is shared by
+    /// every render, across `label` calls.
+    catalog: Option<std::sync::Arc<HashMap<String, rhoella::Message>>>,
 }
 
 /// What [`Engine::new`] accepts as its profile input: a loaded
@@ -2122,7 +2148,20 @@ impl Engine {
             counts: HashMap::new(),
             result: Result::new(),
             labels: HashMap::new(),
+            catalog: None,
         })
+    }
+
+    /// The parsed label catalog, built on first use and shared.
+    fn catalog(
+        &mut self,
+    ) -> std::result::Result<std::sync::Arc<HashMap<String, rhoella::Message>>, Error> {
+        if let Some(catalog) = &self.catalog {
+            return Ok(std::sync::Arc::clone(catalog));
+        }
+        let catalog = std::sync::Arc::new(catalog_messages(&self.labels_input)?);
+        self.catalog = Some(std::sync::Arc::clone(&catalog));
+        Ok(catalog)
     }
 
     /// The resolver indexing the profile (the gem's `resolved` reader).
@@ -2481,6 +2520,7 @@ impl Engine {
             parent_hier.clone().unwrap_or_default(),
         );
         let total = self.counts.get(&key).copied().unwrap_or(1);
+        let catalog = self.catalog()?;
         let labeller = self.resolved.labeller(labeller_index);
         let template_refs = labeller.refs("template");
         let Some(local_template) = self.select_template(&template_refs, total)? else {
@@ -2502,7 +2542,7 @@ impl Engine {
             self_: None,
             labels: &self.labels_input,
         };
-        let local = render(&local_pattern, &bindings)?;
+        let local = render_with_catalog(&local_pattern, &bindings, &catalog)?;
         let global_refs = labeller.refs("global_template");
         let global = if global_refs.is_empty() {
             local.clone()
@@ -2515,7 +2555,7 @@ impl Engine {
                 self_: Some(local.clone()),
                 ..bindings
             };
-            render(&global_pattern, &bindings)?
+            render_with_catalog(&global_pattern, &bindings, &catalog)?
         };
         let entry = &mut self.plan[i];
         entry.local = Some(local);
