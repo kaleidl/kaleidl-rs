@@ -190,14 +190,27 @@ fn map_value(node: &Value) -> Result<Value, LmlError> {
     Err(LmlError::parse("unreachable LML value kind"))
 }
 
+/// A bare span node holding only whitespace — the parse tree of a
+/// document of blank lines, which carries no instance.
+fn is_blank_span(node: &Value) -> bool {
+    node.get("offset").is_some()
+        && node
+            .get("value")
+            .and_then(Value::as_str)
+            .is_some_and(|value| value.trim().is_empty())
+}
+
 /// Map a parsanol `lml` parse tree to the Profile the engine consumes.
 pub fn profile_from_lml_tree(tree: &Value) -> Result<Profile, LmlError> {
     let mut instances: Vec<Instance> = Vec::new();
     for node in items(Some(tree)) {
         let Some(inst) = node.get("instance") else {
             // Comments are captured by the `ladl` artifact wherever `sp`
-            // appears; skip them at the instance spine.
-            if node.get("comment_line").is_some() {
+            // appears; skip them at the instance spine. A document of
+            // blank lines parses to a bare whitespace span — nothing to
+            // map either, and the empty profile, as the reference reads
+            // it (kaleidl/kaleidl-testsuite#96's LML fuzz target).
+            if node.get("comment_line").is_some() || is_blank_span(node) {
                 continue;
             }
             return Err(LmlError::parse("LML parse tree: expected an instance node"));
@@ -562,6 +575,26 @@ mod tests {
         let profile = load_lml("instance A < Labeller {\n  x = ref : (DecimalNumericSequence)\n}")
             .expect("the spaced reference profile must load");
         assert_eq!(profile.instances[0].ref_("x"), "DecimalNumericSequence");
+    }
+
+    #[test]
+    fn the_empty_profile_round_trips() {
+        // The canonical LML of the empty profile is a single newline; a
+        // document of blank lines reads back as the empty profile, as
+        // the reference reads it (the LML fuzz target found the mapper
+        // refusing the bare whitespace span).
+        let empty = load_lml("").expect("the empty LML parses");
+        assert!(empty.instances.is_empty());
+        let rendered = profile_to_lml(&empty).expect("serializes");
+        assert_eq!(rendered, "\n");
+        assert!(load_lml(&rendered)
+            .expect("reads back")
+            .instances
+            .is_empty());
+        assert!(load_lml("  \n\n")
+            .expect("blank lines parse")
+            .instances
+            .is_empty());
     }
 
     #[test]

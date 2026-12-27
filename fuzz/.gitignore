@@ -1,0 +1,5 @@
+# cargo-fuzz writes its build output, corpus and crash artifacts here;
+# the targets (fuzz_targets/) and the crate manifest are the source.
+target/
+corpus/
+artifacts/

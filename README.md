@@ -97,6 +97,12 @@ without a template, duplicate labeller ids, sequences shadowing a
 built-in; the bin prints one finding per line and exits 1 on an
 `error`).
 
+A nightly coverage-guided fuzz job (`cargo +nightly fuzz run lml|yaml|label`
+under `fuzz/`, kaleidl/kaleidl-testsuite#96) offers arbitrary bytes to the
+LML and YAML loaders (a refusal is a `Result`; a profile that loads must
+round-trip its canonical LML) and to the engine (a label, then the root
+relabeled and held to a full label of the edited tree).
+
 The same worked documents are run against every runtime on every change —
 the labels are identical across platforms.
 
