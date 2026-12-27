@@ -1,6 +1,6 @@
 //! Benchmark harness for the kaleidl-rs core (kaleidl/kaleidl-rs#78).
 //!
-//! Usage: bench [--iterations N] [--filter SUBSTRING]
+//! Usage: bench [--iterations N] [--filter SUBSTRING] [--relabel]
 //!
 //! Walks the testsuite vectors and prints one Markdown table of mean
 //! timings in microseconds per run (3 warm-up runs, then `--iterations`
@@ -16,6 +16,18 @@
 //!   followed by `label(&tree)` on a fresh engine, so one case is
 //!   labelled per run like a real caller
 //! * total YAML / total LML — the whole path from the source text
+//!
+//! `--relabel` prints the incremental-relabel table instead
+//! (kaleidl/kaleidl-rs#91): the 200-clause synthetic standard of
+//! kaleidl-testsuite `tools/bench-external.sh`, labeled in full and
+//! then edited one subtree at a time through `Session::relabel`, by how
+//! far the edit's labels reach under the ISO/IEC style — a subclause
+//! appended to one clause (numbered within its clause: only the subtree
+//! changes), a figure appended to one clause (figures number per
+//! document: every later figure moves) and a clause inserted at the
+//! document root (every later clause and its descendants move). The
+//! same document the external benchmark uses, so the number the site
+//! quotes is this bin's.
 //!
 //! No new dependencies: the clock is `std::time::Instant`, the document
 //! parser is the crate's `serde_json`.
@@ -151,6 +163,166 @@ fn count_elements(element: &kaleidl::Element) -> usize {
     1 + element.children.iter().map(count_elements).sum::<usize>()
 }
 
+fn element(
+    etype: &str,
+    id: &str,
+    context: Option<&str>,
+    children: Vec<kaleidl::Element>,
+) -> kaleidl::Element {
+    kaleidl::Element {
+        etype: etype.to_string(),
+        id: id.to_string(),
+        context: context.map(str::to_string),
+        definition: None,
+        number: None,
+        children,
+    }
+}
+
+/// The 200-clause synthetic standard of testsuite `tools/bench-external.sh`
+/// as the content tree: each clause carries a figure, a table, a note, an
+/// ordered list of three items and a subclause; one annex closes it.
+fn synthetic_document(clauses: usize) -> kaleidl::Element {
+    let mut children: Vec<kaleidl::Element> = (1..=clauses)
+        .map(|i| {
+            element(
+                "clause",
+                &format!("c_{i}"),
+                Some("ClauseContext"),
+                vec![
+                    element("figure", &format!("fig_{i}"), None, Vec::new()),
+                    element("table", &format!("tab_{i}"), None, Vec::new()),
+                    element("note", &format!("note_{i}"), None, Vec::new()),
+                    element(
+                        "list",
+                        &format!("list_{i}"),
+                        Some("ListContext"),
+                        (1..=3)
+                            .map(|n| {
+                                element(
+                                    "list_item_ordered_level1",
+                                    &format!("li_{i}_{n}"),
+                                    None,
+                                    Vec::new(),
+                                )
+                            })
+                            .collect(),
+                    ),
+                    element("subclause", &format!("c_{i}_s"), None, Vec::new()),
+                ],
+            )
+        })
+        .collect();
+    children.push(element(
+        "annex",
+        "annex_a",
+        Some("AnnexContext"),
+        vec![
+            element("figure", "fig_a1", None, Vec::new()),
+            element(
+                "clause",
+                "annex_a_s",
+                Some("AnnexClauseContext"),
+                Vec::new(),
+            ),
+        ],
+    ));
+    element("document", "doc", Some("DocumentContext"), children)
+}
+
+/// The relabel table (kaleidl/kaleidl-rs#91): the 200-clause document
+/// of the external benchmark, full label vs three relabels of one
+/// subtree — a subclause appended to a clause (only the subtree
+/// changes), a figure appended to a clause (the later figures renumber)
+/// and a clause inserted at the document root (the following clauses
+/// renumber).
+fn relabel_table(iterations: usize) {
+    let vectors = format!("{}/vectors", env!("CARGO_MANIFEST_DIR"));
+    let profile = kaleidl::load_profile(&format!("{vectors}/profiles/iso_iec_label_style.yaml"))
+        .unwrap_or_else(|err| fail(&format!("iso_iec_label_style.yaml: {err}")));
+    const CLAUSES: usize = 200;
+    let tree = synthetic_document(CLAUSES);
+    let elements = count_elements(&tree);
+
+    // The two edits of one clause: a subclause appended (numbered within
+    // its clause, so nothing outside the subtree moves) and a figure
+    // appended (figures number per document, so every later figure
+    // moves). Alternated so each relabel of a clause changes it back.
+    let edited_clause = |index: usize, figure: bool| {
+        let mut clause = tree.children[index].clone();
+        let (etype, id) = if figure {
+            ("figure", format!("fig_extra_{index}"))
+        } else {
+            ("subclause", format!("c_{index}_extra"))
+        };
+        clause.children.push(element(etype, &id, None, Vec::new()));
+        clause
+    };
+
+    // A clause inserted at the document root: every following clause's
+    // number (and its hierarchical labels) moves.
+    let with_inserted = |insert: bool| {
+        let mut root = tree.clone();
+        if insert {
+            let mut children = root.children.clone();
+            children.insert(
+                CLAUSES / 2,
+                element("clause", "c_inserted", Some("ClauseContext"), Vec::new()),
+            );
+            root.children = children;
+        }
+        root
+    };
+
+    let full_us = mean_us(iterations, || {
+        let mut engine = kaleidl::Engine::new(profile.clone(), HashMap::new()).unwrap();
+        engine.label(&tree).unwrap();
+        std::hint::black_box(engine.result());
+    });
+
+    let mut session = kaleidl::Session::label(profile.clone(), HashMap::new(), tree.clone())
+        .unwrap_or_else(|err| fail(&format!("session label failed: {err}")));
+    // Each clause is relabeled with the edit and then with the clause
+    // as it was, so every relabel changes the counters back.
+    let mut subclause_counter = 0usize;
+    let subclause_us = mean_us(iterations, || {
+        let index = subclause_counter / 2 % CLAUSES;
+        let figure = subclause_counter.is_multiple_of(2);
+        subclause_counter += 1;
+        let clause = if figure {
+            edited_clause(index, false)
+        } else {
+            tree.children[index].clone()
+        };
+        session.relabel(&[index], clause).unwrap();
+    });
+    let mut figure_counter = 0usize;
+    let figure_us = mean_us(iterations, || {
+        let index = figure_counter / 2 % CLAUSES;
+        let figure = figure_counter.is_multiple_of(2);
+        figure_counter += 1;
+        let clause = if figure {
+            edited_clause(index, true)
+        } else {
+            tree.children[index].clone()
+        };
+        session.relabel(&[index], clause).unwrap();
+    });
+    let mut insert_counter = 0usize;
+    let insert_us = mean_us(iterations, || {
+        insert_counter += 1;
+        let root = with_inserted(insert_counter.is_multiple_of(2));
+        session.relabel(&[], root).unwrap();
+    });
+    drop(session);
+
+    println!("| document | elements | full label (µs) | relabel: a subclause appended to one clause (µs) | relabel: a figure appended to one clause (µs) | relabel: a clause inserted at the root (µs) |");
+    println!("| --- | ---: | ---: | ---: | ---: | ---: |");
+    println!(
+        "| synthetic standard, {CLAUSES} clauses | {elements} | {full_us:.1} | {subclause_us:.1} | {figure_us:.1} | {insert_us:.1} |"
+    );
+}
+
 fn fail(message: &str) -> ! {
     eprintln!("bench: {message}");
     std::process::exit(2);
@@ -173,9 +345,14 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut iterations = 20usize;
     let mut filter: Option<String> = None;
+    let mut relabel = false;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
+            "--relabel" => {
+                relabel = true;
+                i += 1;
+            }
             "--iterations" => {
                 let Some(value) = args.get(i + 1) else {
                     fail("--iterations needs a value");
@@ -197,6 +374,11 @@ fn main() {
             }
             other => fail(&format!("unknown option {other}")),
         }
+    }
+
+    if relabel {
+        relabel_table(iterations);
+        return;
     }
 
     let vectors = format!("{}/vectors", env!("CARGO_MANIFEST_DIR"));

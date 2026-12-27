@@ -1970,7 +1970,6 @@ struct Entry {
     labeller_index: usize,
     labeller_name: String,
     labeller_id: Option<String>,
-    carrier_object_id: usize,
     carrier_entry: Option<usize>,
     position: Option<usize>,
     raw_value: Option<String>,
@@ -1983,6 +1982,9 @@ struct Entry {
     parent_entry: Option<usize>,
     /// The hierarchical separator the entry was joined with.
     separator: String,
+    /// The entry's counter key, built once at plan time (the maps are
+    /// keyed by it; a replay looks it up without rebuilding).
+    counter_key: String,
 }
 
 struct Frame {
@@ -2022,8 +2024,8 @@ impl Snapshot {
 #[derive(Clone)]
 pub struct Checkpoint {
     paths: Vec<Vec<usize>>,
-    counts: HashMap<(usize, String, String), usize>,
-    totals: HashMap<(usize, String, String), usize>,
+    counts: HashMap<String, usize>,
+    totals: HashMap<String, usize>,
     root: Snapshot,
 }
 
@@ -2034,12 +2036,12 @@ impl Checkpoint {
     }
 
     /// The counter state at the end of the run: elements per counter key.
-    pub fn counts(&self) -> &HashMap<(usize, String, String), usize> {
+    pub fn counts(&self) -> &HashMap<String, usize> {
         &self.counts
     }
 
     /// The counter state at the end of the run: last position per key.
-    pub fn totals(&self) -> &HashMap<(usize, String, String), usize> {
+    pub fn totals(&self) -> &HashMap<String, usize> {
         &self.totals
     }
 
@@ -2102,10 +2104,10 @@ pub struct Engine {
     snapshot: Option<Snapshot>,
     /// The last position taken per counter key (an all-digit explicit
     /// number moves it, so the next sibling follows on from it).
-    totals: HashMap<(usize, String, String), usize>,
+    totals: HashMap<String, usize>,
     /// Elements labeled per counter key, explicit numbers included:
     /// what the template conditions count.
-    counts: HashMap<(usize, String, String), usize>,
+    counts: HashMap<String, usize>,
     result: Result,
     pub labels: HashMap<String, Label>,
     /// The host label catalog parsed once per engine (kaleidl/kaleidl-rs#96):
@@ -2297,22 +2299,15 @@ impl Engine {
             .prop_str("id")
             .map(str::to_string);
         let sequence_ref = self.resolved.labeller(labeller_index).ref_("sequence");
+        let counter_key =
+            Self::counter_key(carrier_object_id, &labeller_name, parent_hier.as_deref());
         let (position, raw_value) = match &element.number {
             Some(number) => {
-                self.take_explicit(
-                    carrier_object_id,
-                    &labeller_name,
-                    parent_hier.as_deref(),
-                    number,
-                );
+                self.take_explicit(&counter_key, number);
                 (None, Some(number.clone()))
             }
             None => {
-                let position = self.increment_counter(
-                    carrier_object_id,
-                    &labeller_name,
-                    parent_hier.as_deref(),
-                );
+                let position = self.increment_counter(&counter_key);
                 (Some(position), self.sequence_raw(&sequence_ref, position)?)
             }
         };
@@ -2324,7 +2319,6 @@ impl Engine {
             labeller_index,
             labeller_name,
             labeller_id,
-            carrier_object_id,
             carrier_entry: scope_entry,
             position,
             raw_value,
@@ -2334,6 +2328,7 @@ impl Engine {
             global: None,
             parent_entry: parent,
             separator: hierarchical_separator,
+            counter_key,
         };
         self.plan.push(entry);
         self.paths.push(path.to_vec());
@@ -2395,25 +2390,15 @@ impl Engine {
         carrier_object_id: usize,
         labeller_name: &str,
         parent_hier: Option<&str>,
-    ) -> (usize, String, String) {
-        (
-            carrier_object_id,
-            labeller_name.to_string(),
-            parent_hier.unwrap_or("").to_string(),
+    ) -> String {
+        format!(
+            "{carrier_object_id}\0{labeller_name}\0{}",
+            parent_hier.unwrap_or("")
         )
     }
 
-    fn increment_counter(
-        &mut self,
-        carrier_object_id: usize,
-        labeller_name: &str,
-        parent_hier: Option<&str>,
-    ) -> usize {
-        let key = Self::counter_key(carrier_object_id, labeller_name, parent_hier);
-        *self.counts.entry(key.clone()).or_insert(0) += 1;
-        let n = self.totals.get(&key).copied().unwrap_or(0) + 1;
-        self.totals.insert(key, n);
-        n
+    fn increment_counter(&mut self, key: &str) -> usize {
+        increment_counter_key(&mut self.counts, &mut self.totals, key)
     }
 
     /// An element with an explicit number takes no sequence position. An
@@ -2421,20 +2406,8 @@ impl Engine {
     /// the next sibling follows on from it, as an author numbering by
     /// hand expects; any other number ("3bis", "A.1") leaves the
     /// counter where it was.
-    fn take_explicit(
-        &mut self,
-        carrier_object_id: usize,
-        labeller_name: &str,
-        parent_hier: Option<&str>,
-        number: &str,
-    ) {
-        let key = Self::counter_key(carrier_object_id, labeller_name, parent_hier);
-        *self.counts.entry(key.clone()).or_insert(0) += 1;
-        if !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) {
-            if let Ok(position) = number.parse::<usize>() {
-                self.totals.insert(key, position);
-            }
-        }
+    fn take_explicit(&mut self, key: &str, number: &str) {
+        take_explicit_key(&mut self.counts, &mut self.totals, key, number);
     }
 
     fn sequence_raw(
@@ -2505,23 +2478,19 @@ impl Engine {
     }
 
     /// Renders one plan entry: selects its templates by the final count
-    /// of its counter key and fills `local` / `global`.
-    fn render_entry(&mut self, i: usize) -> std::result::Result<(), Error> {
-        let (labeller_index, labeller_name, carrier_id, parent_hier) = {
+    /// of its counter key and fills `local` / `global`; returns whether
+    /// either rendered form changed.
+    fn render_entry(&mut self, i: usize) -> std::result::Result<bool, Error> {
+        let (labeller_index, labeller_name, parent_hier, counter_key) = {
             let entry = &self.plan[i];
             (
                 entry.labeller_index,
                 entry.labeller_name.clone(),
-                entry.carrier_object_id,
                 entry.parent_hier.clone(),
+                entry.counter_key.clone(),
             )
         };
-        let key = (
-            carrier_id,
-            labeller_name.clone(),
-            parent_hier.clone().unwrap_or_default(),
-        );
-        let total = self.counts.get(&key).copied().unwrap_or(1);
+        let total = self.counts.get(counter_key.as_str()).copied().unwrap_or(1);
         let catalog = self.catalog()?;
         let labeller = self.resolved.labeller(labeller_index);
         let template_refs = labeller.refs("template");
@@ -2560,9 +2529,92 @@ impl Engine {
             render_with_catalog(&global_pattern, &bindings, &catalog)?
         };
         let entry = &mut self.plan[i];
+        // Whether a rendered form moved — what a relabel's `%parent`
+        // propagation asks.
+        let changed = entry.local.as_deref() != Some(local.as_str())
+            || entry.global.as_deref() != Some(global.as_str());
         entry.local = Some(local);
         entry.global = Some(global);
-        Ok(())
+        Ok(changed)
+    }
+
+    /// Rebuilds the outputs after a relabel, reusing the previous ones
+    /// (kaleidl/kaleidl-rs#91): an entry that did not render again keeps
+    /// its Label object — moved out of the old entries — so only the
+    /// labels that moved are built anew, and the id-keyed maps drop the
+    /// removed entries' ids and insert the moved ones.
+    fn rebuild_result_reusing(
+        plan: &[Entry],
+        rendered: &[bool],
+        old_index: impl Fn(usize) -> Option<usize>,
+        removed_ids: &[String],
+        old_result: Result,
+        old_labels: HashMap<String, Label>,
+    ) -> (Result, HashMap<String, Label>) {
+        let mut entries: Vec<Label> = Vec::with_capacity(plan.len());
+        let mut by_element: HashMap<usize, usize> = HashMap::with_capacity(plan.len());
+        let mut by_element_id = old_result.by_element_id;
+        let mut labels = old_labels;
+        for id in removed_ids {
+            by_element_id.remove(id.as_str());
+            labels.remove(id.as_str());
+        }
+        let mut old_entries: Vec<Option<Label>> =
+            old_result.entries.into_iter().map(Some).collect();
+        // The ids the entries rendered again inserted: an unchanged entry
+        // that shares one of those ids inserts after them, so the later
+        // entry in document order wins as in a full rebuild.
+        let mut touched: Vec<String> = Vec::new();
+        for (i, entry) in plan.iter().enumerate() {
+            by_element.insert(entry.element_addr, i);
+            let kept = if rendered[i] {
+                None
+            } else {
+                old_index(i)
+                    .and_then(|j| old_entries.get_mut(j))
+                    .and_then(Option::take)
+            };
+            match kept {
+                Some(label) => {
+                    if !entry.element_id.is_empty()
+                        && touched.iter().any(|id| id == &entry.element_id)
+                    {
+                        by_element_id.insert(entry.element_id.clone(), label.clone());
+                        labels.insert(entry.element_id.clone(), label.clone());
+                    }
+                    entries.push(label);
+                }
+                None => {
+                    let label = Label {
+                        value: entry.local.clone().unwrap_or_default(),
+                        reference: entry.global.clone().unwrap_or_default(),
+                        hierarchical: entry.hierarchical.clone(),
+                        sequence_value: entry.raw_value.clone(),
+                        position: entry.position,
+                        labeller_id: entry.labeller_id.clone(),
+                        content_element: if entry.element_id.is_empty() {
+                            None
+                        } else {
+                            Some(entry.element_id.clone())
+                        },
+                    };
+                    if !entry.element_id.is_empty() {
+                        touched.push(entry.element_id.clone());
+                        by_element_id.insert(entry.element_id.clone(), label.clone());
+                        labels.insert(entry.element_id.clone(), label.clone());
+                    }
+                    entries.push(label);
+                }
+            }
+        }
+        (
+            Result {
+                entries,
+                by_element,
+                by_element_id,
+            },
+            labels,
+        )
     }
 
     /// Rebuilds the run's outputs — the document-order result and the
@@ -2682,7 +2734,6 @@ impl Engine {
         let mut pre_totals = HashMap::new();
         replay_counters(&self.plan[..start], &mut pre_counts, &mut pre_totals);
         let old_final_counts = self.counts.clone();
-
         // 4. Walk the new subtree from the state before the old one. The
         //    new entries append to the plan (and to `paths`); the
         //    ancestors' indices into the plan are below `start`, so they
@@ -2697,7 +2748,16 @@ impl Engine {
         let added = self.plan.len() - old_plan_len;
 
         // 5. Splice the new entries over the old range and remap the
-        //    entry indices the entries carry.
+        //    entry indices the entries carry. The previous outputs are
+        //    taken whole: an entry that did not render again keeps its
+        //    Label object (step 8).
+        let removed_ids: Vec<String> = self.plan[start..end]
+            .iter()
+            .filter(|entry| !entry.element_id.is_empty())
+            .map(|entry| entry.element_id.clone())
+            .collect();
+        let old_result = std::mem::take(&mut self.result);
+        let old_labels = std::mem::take(&mut self.labels);
         let new_entries: Vec<Entry> = self.plan.split_off(old_plan_len);
         let new_paths: Vec<Vec<usize>> = self.paths.split_off(old_plan_len);
         self.plan.splice(start..end, new_entries);
@@ -2722,47 +2782,65 @@ impl Engine {
 
         // 6. Replay the counters over the entries after the subtree:
         //    positions, raw values and hierarchical paths that moved are
-        //    recomputed; entries whose data did not move keep theirs.
+        //    recomputed; an entry whose data did not move keeps all of it
+        //    (nothing is rebuilt for it).
         let mut needs_render = vec![false; self.plan.len()];
         for flag in needs_render.iter_mut().take(start + added).skip(start) {
             *flag = true;
         }
         for (i, flag) in needs_render.iter_mut().enumerate().skip(start + added) {
-            let parent_hier = self.plan[i]
-                .parent_entry
-                .and_then(|pi| self.plan[pi].hierarchical.clone());
-            let labeller_name = self.plan[i].labeller_name.clone();
-            let carrier = self.plan[i].carrier_object_id;
-            let (position, raw_value) = if self.plan[i].position.is_some() {
-                let sequence_ref = self
-                    .resolved
-                    .labeller(self.plan[i].labeller_index)
-                    .ref_("sequence");
-                let position =
-                    self.increment_counter(carrier, &labeller_name, parent_hier.as_deref());
-                let raw_value = self.sequence_raw(&sequence_ref, position)?;
-                (Some(position), raw_value)
-            } else {
-                let raw_value = self.plan[i].raw_value.clone();
-                if let Some(number) = raw_value.as_deref() {
-                    self.take_explicit(carrier, &labeller_name, parent_hier.as_deref(), number);
-                }
-                (None, raw_value)
+            let entry = &self.plan[i];
+            let parent_same = match entry.parent_entry {
+                None => entry.parent_hier.is_none(),
+                Some(pi) => self.plan[pi].hierarchical.as_deref() == entry.parent_hier.as_deref(),
             };
-            let separator = self.plan[i].separator.clone();
-            let hierarchical = join_hierarchical(&parent_hier, &raw_value, &separator);
-            let entry = &mut self.plan[i];
-            if entry.parent_hier != parent_hier
-                || entry.position != position
-                || entry.raw_value != raw_value
-                || entry.hierarchical != hierarchical
-            {
-                *flag = true;
+            let mut moved = !parent_same;
+            let mut new_position = self.plan[i].position;
+            let mut new_raw: Option<String> = None;
+            if self.plan[i].position.is_some() {
+                let position = increment_counter_key(
+                    &mut self.counts,
+                    &mut self.totals,
+                    self.plan[i].counter_key.as_str(),
+                );
+                // The sequence value is a function of the position: an
+                // unchanged position keeps the value it was rendered with.
+                if Some(position) != self.plan[i].position {
+                    moved = true;
+                    new_position = Some(position);
+                    let sequence_ref = self
+                        .resolved
+                        .labeller(self.plan[i].labeller_index)
+                        .ref_("sequence");
+                    new_raw = self.sequence_raw(&sequence_ref, position)?;
+                }
+            } else if let Some(number) = self.plan[i].raw_value.as_deref() {
+                take_explicit_key(
+                    &mut self.counts,
+                    &mut self.totals,
+                    self.plan[i].counter_key.as_str(),
+                    number,
+                );
             }
-            entry.parent_hier = parent_hier;
-            entry.position = position;
-            entry.raw_value = raw_value;
-            entry.hierarchical = hierarchical;
+            if !moved {
+                continue;
+            }
+            let new_parent_hier = if parent_same {
+                None
+            } else {
+                self.plan[i]
+                    .parent_entry
+                    .and_then(|pi| self.plan[pi].hierarchical.clone())
+            };
+            let entry = &mut self.plan[i];
+            if let Some(parent) = new_parent_hier {
+                entry.parent_hier = Some(parent);
+            }
+            entry.position = new_position;
+            entry.raw_value = new_raw;
+            entry.hierarchical =
+                join_hierarchical(&entry.parent_hier, &entry.raw_value, &entry.separator);
+            *flag = true;
         }
 
         // 7. Any entry whose counter key's final count changed (the
@@ -2772,43 +2850,54 @@ impl Engine {
             if *flag {
                 continue;
             }
-            let key = (
-                self.plan[i].carrier_object_id,
-                self.plan[i].labeller_name.clone(),
-                self.plan[i].parent_hier.clone().unwrap_or_default(),
-            );
-            if old_final_counts.get(&key) != self.counts.get(&key) {
+            let key = self.plan[i].counter_key.as_str();
+            if old_final_counts.get(key) != self.counts.get(key) {
                 *flag = true;
             }
         }
 
         // 8. Render the affected entries; an entry whose carrier's label
         //    changed renders again as well (its `%parent` moved).
-        let mut old_globals: Vec<Option<String>> =
-            self.plan.iter().map(|e| e.global.clone()).collect();
+        let mut changed_carriers: Vec<usize> = Vec::new();
         loop {
             for (i, flag) in needs_render.iter().enumerate() {
-                if *flag {
-                    self.render_entry(i)?;
+                if *flag && self.render_entry(i)? {
+                    changed_carriers.push(i);
                 }
             }
             let mut propagated = false;
-            for (j, old) in old_globals.iter_mut().enumerate() {
-                if *old != self.plan[j].global {
-                    *old = self.plan[j].global.clone();
-                    for (i, flag) in needs_render.iter_mut().enumerate() {
-                        if !*flag && self.plan[i].carrier_entry == Some(j) {
-                            *flag = true;
-                            propagated = true;
-                        }
+            for &j in &changed_carriers {
+                for (i, flag) in needs_render.iter_mut().enumerate() {
+                    if !*flag && self.plan[i].carrier_entry == Some(j) {
+                        *flag = true;
+                        propagated = true;
                     }
                 }
             }
+            changed_carriers.clear();
             if !propagated {
                 break;
             }
         }
-        self.rebuild_result();
+        let old_index = |i: usize| -> Option<usize> {
+            if i < start {
+                Some(i)
+            } else if i < start + added {
+                None
+            } else {
+                Some(i - added + old_range_len)
+            }
+        };
+        let (result, labels) = Self::rebuild_result_reusing(
+            &self.plan,
+            &needs_render,
+            old_index,
+            &removed_ids,
+            old_result,
+            old_labels,
+        );
+        self.result = result;
+        self.labels = labels;
 
         // 9. Splice the subtree into the snapshot for the next relabel.
         let replacement = Snapshot::new(subtree);
@@ -2824,25 +2913,76 @@ impl Engine {
 /// point of the plan.
 fn replay_counters(
     entries: &[Entry],
-    counts: &mut HashMap<(usize, String, String), usize>,
-    totals: &mut HashMap<(usize, String, String), usize>,
+    counts: &mut HashMap<String, usize>,
+    totals: &mut HashMap<String, usize>,
 ) {
     for entry in entries {
-        let key = (
-            entry.carrier_object_id,
-            entry.labeller_name.clone(),
-            entry.parent_hier.clone().unwrap_or_default(),
-        );
-        *counts.entry(key.clone()).or_insert(0) += 1;
+        let key = entry.counter_key.as_str();
+        match counts.get_mut(key) {
+            Some(n) => *n += 1,
+            None => {
+                counts.insert(key.to_string(), 1);
+            }
+        }
         if entry.position.is_some() {
-            let n = totals.get(&key).copied().unwrap_or(0) + 1;
-            totals.insert(key, n);
+            match totals.get_mut(key) {
+                Some(n) => *n += 1,
+                None => {
+                    totals.insert(key.to_string(), 1);
+                }
+            }
         } else if let Some(raw) = entry.raw_value.as_deref() {
             if !raw.is_empty() && raw.bytes().all(|b| b.is_ascii_digit()) {
                 if let Ok(position) = raw.parse::<usize>() {
-                    totals.insert(key, position);
+                    totals.insert(key.to_string(), position);
                 }
             }
+        }
+    }
+}
+
+/// One more element under `key`: its count moves, and it takes the next
+/// position.
+fn increment_counter_key(
+    counts: &mut HashMap<String, usize>,
+    totals: &mut HashMap<String, usize>,
+    key: &str,
+) -> usize {
+    match counts.get_mut(key) {
+        Some(n) => *n += 1,
+        None => {
+            counts.insert(key.to_string(), 1);
+        }
+    }
+    match totals.get_mut(key) {
+        Some(n) => {
+            *n += 1;
+            *n
+        }
+        None => {
+            totals.insert(key.to_string(), 1);
+            1
+        }
+    }
+}
+
+/// One more explicit-numbered element under `key`: its count moves, and
+/// an all-digit number becomes the counter's position.
+fn take_explicit_key(
+    counts: &mut HashMap<String, usize>,
+    totals: &mut HashMap<String, usize>,
+    key: &str,
+    number: &str,
+) {
+    match counts.get_mut(key) {
+        Some(n) => *n += 1,
+        None => {
+            counts.insert(key.to_string(), 1);
+        }
+    }
+    if !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) {
+        if let Ok(position) = number.parse::<usize>() {
+            totals.insert(key.to_string(), position);
         }
     }
 }
