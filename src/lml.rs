@@ -3,18 +3,23 @@
 //!
 //! Provenance: parsanol/grammars grammars/ladl.parg (the `ladl` flavor,
 //! the MN 112 LADL labeling-profile realization), artifact
-//! sha256:96883b51d784aafc914a7cc1cfe0e5635382946a8ad27c972eb4370e5cb1d479,
-//! compiled with parsanol 1.8.18.2. The registry's corpus freezes the
-//! kaleidl golden fixtures. Re-vendor the artifact from parsanol/grammars
-//! when its seal changes — never hand-edit it here. The seal is a
-//! raw-byte digest, so the artifact travels as a vendored file and
-//! `PargArtifact::from_json` re-verifies it on load.
+//! sha256:1b1e67d30004c56b6dffc487ba901b95e9629a3d840c695462ec5ce4ba48e018,
+//! compiled with parsanol 1.8.18.2. This seal carries the module syntax
+//! of kaleidl/kaleidl-rs#87 on top of the previous ladl source: the
+//! top-level `import "path"` directive and the `override` instance
+//! keyword. The registry's corpus freezes the kaleidl golden fixtures.
+//! Re-vendor the artifact from parsanol/grammars when its seal changes —
+//! never hand-edit it here. The seal is a raw-byte digest, so the
+//! artifact travels as a vendored file and `PargArtifact::from_json`
+//! re-verifies it on load.
 //!
 //! The tree mapper mirrors kaleidl-ts/src/lml.ts: value kinds are
 //! string (raw, with quotes — unquote), integer, symbol (bare →
 //! `{ref: Name}`), `ref:(Name)` (→ `{ref: Name}`), arrays, inline
 //! blocks (→ nested objects) and prose (trim the braces).
 
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use parsanol::PargArtifact;
@@ -29,7 +34,7 @@ pub const LML_ARTIFACT: &str = include_str!("lml-artifact.json");
 /// The artifact seal — the checksum the envelope carries; verified on
 /// every load by the parsanol runtime.
 pub const LML_ARTIFACT_CHECKSUM: &str =
-    "sha256:96883b51d784aafc914a7cc1cfe0e5635382946a8ad27c972eb4370e5cb1d479";
+    "sha256:1b1e67d30004c56b6dffc487ba901b95e9629a3d840c695462ec5ce4ba48e018";
 
 /// LML loading failure: artifact verification, parse rejection, or a
 /// tree that does not carry the instance shape the mapper expects.
@@ -200,10 +205,34 @@ fn is_blank_span(node: &Value) -> bool {
             .is_some_and(|value| value.trim().is_empty())
 }
 
-/// Map a parsanol `lml` parse tree to the Profile the engine consumes.
-pub fn profile_from_lml_tree(tree: &Value) -> Result<Profile, LmlError> {
-    let mut instances: Vec<Instance> = Vec::new();
+/// One LML source's top-level statements (kaleidl/kaleidl-rs#87): its
+/// `import "path"` directives in file order, and the instances it
+/// declares — each flagged whether an `override` keyword preceded it.
+struct LmlModule {
+    imports: Vec<String>,
+    instances: Vec<LmlInstance>,
+}
+
+struct LmlInstance {
+    instance: Instance,
+    override_: bool,
+}
+
+/// Map a parsanol `lml` parse tree to the module it declares (no
+/// validation, no import resolution — [`profile_from_lml_tree`] and the
+/// file loaders do that).
+fn lml_module_from_tree(tree: &Value) -> Result<LmlModule, LmlError> {
+    let mut imports: Vec<String> = Vec::new();
+    let mut instances: Vec<LmlInstance> = Vec::new();
     for node in items(Some(tree)) {
+        if let Some(import) = node.get("import") {
+            let path = unquote(span_value(import, "string")?);
+            if path.is_empty() {
+                return Err(LmlError::parse("LML import: the path is empty"));
+            }
+            imports.push(path);
+            continue;
+        }
         let Some(inst) = node.get("instance") else {
             // Comments are captured by the `ladl` artifact wherever `sp`
             // appears; skip them at the instance spine. A document of
@@ -249,12 +278,41 @@ pub fn profile_from_lml_tree(tree: &Value) -> Result<Profile, LmlError> {
                 "LML parse tree: instance needs name and type",
             ));
         }
-        instances.push(Instance {
-            name,
-            instance_type,
-            properties: Value::Object(properties),
+        instances.push(LmlInstance {
+            override_: inst.get("override").is_some(),
+            instance: Instance {
+                name,
+                instance_type,
+                properties: Value::Object(properties),
+            },
         });
     }
+    Ok(LmlModule { imports, instances })
+}
+
+/// Map a parsanol `lml` parse tree to the Profile the engine consumes.
+/// The tree is one LML source without a file path: an `import` in it is
+/// an error (only the file loaders resolve imports — use
+/// [`load_lml_file`] or [`load_lml_with_base`]).
+pub fn profile_from_lml_tree(tree: &Value) -> Result<Profile, LmlError> {
+    let module = lml_module_from_tree(tree)?;
+    if let Some(import) = module.imports.first() {
+        return Err(LmlError::parse(format!(
+            "LML import {import:?} requires a base path: load the profile from a file \
+             (load_lml_file) or pass its directory (load_lml_with_base)"
+        )));
+    }
+    if let Some(decl) = module.instances.iter().find(|decl| decl.override_) {
+        return Err(LmlError::parse(format!(
+            "override of instance {:?}: no imported base instance to replace",
+            decl.instance.name
+        )));
+    }
+    let instances: Vec<Instance> = module
+        .instances
+        .into_iter()
+        .map(|decl| decl.instance)
+        .collect();
     validate_lml_instances(&instances)?;
     Ok(Profile { instances })
 }
@@ -296,11 +354,148 @@ pub fn load_lml(source: &str) -> Result<Profile, LmlError> {
     profile_from_lml_tree(&tree)
 }
 
-/// Parse an LML profile file into a Profile.
+/// The loader state while an LML profile's imports compose
+/// (kaleidl/kaleidl-rs#87): the instance list so far, each entry's
+/// declaring file, the modules already merged (diamond imports load
+/// once) and the stack being loaded (cycle detection).
+struct LmlLoader {
+    instances: Vec<Instance>,
+    origins: Vec<String>,
+    index: HashMap<String, usize>,
+    composed: Vec<String>,
+    loaded: HashSet<PathBuf>,
+    stack: Vec<PathBuf>,
+}
+
+impl LmlLoader {
+    fn new() -> Self {
+        LmlLoader {
+            instances: Vec::new(),
+            origins: Vec::new(),
+            index: HashMap::new(),
+            composed: Vec::new(),
+            loaded: HashSet::new(),
+            stack: Vec::new(),
+        }
+    }
+
+    fn load_file(&mut self, path: &Path) -> Result<(), LmlError> {
+        let canonical = std::fs::canonicalize(path)
+            .map_err(|err| LmlError::parse(format!("cannot read {}: {err}", path.display())))?;
+        if self.stack.contains(&canonical) {
+            let mut chain: Vec<String> = self
+                .stack
+                .iter()
+                .map(|entry| entry.display().to_string())
+                .collect();
+            chain.push(canonical.display().to_string());
+            return Err(LmlError::parse(format!(
+                "LML import cycle: {}",
+                chain.join(" -> ")
+            )));
+        }
+        if self.loaded.contains(&canonical) {
+            return Ok(());
+        }
+        let source = std::fs::read_to_string(&canonical).map_err(|err| {
+            LmlError::parse(format!("cannot read {}: {err}", canonical.display()))
+        })?;
+        let tree = lml_artifact().parse_shape("main", &normalize_line_endings(&source))?;
+        let module = lml_module_from_tree(&tree)?;
+        let dir = canonical
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
+        self.stack.push(canonical.clone());
+        for import in &module.imports {
+            self.load_file(&dir.join(import))?;
+        }
+        self.stack.pop();
+        let display = canonical.display().to_string();
+        self.merge(&module, &display)?;
+        self.loaded.insert(canonical);
+        self.composed.push(display);
+        Ok(())
+    }
+
+    /// Merges a module's own instances into the composition: an
+    /// `override` replaces the same-named instance at its position (the
+    /// instance type must not change); an undeclared name without
+    /// `override` is a duplicate-instance error naming both files.
+    fn merge(&mut self, module: &LmlModule, origin: &str) -> Result<(), LmlError> {
+        for decl in &module.instances {
+            let name = decl.instance.name.as_str();
+            if decl.override_ {
+                match self.index.get(name) {
+                    Some(&i) => {
+                        if self.instances[i].instance_type != decl.instance.instance_type {
+                            return Err(LmlError::parse(format!(
+                                "override of instance {name:?} changes its type from {:?} to {:?} ({origin})",
+                                self.instances[i].instance_type, decl.instance.instance_type
+                            )));
+                        }
+                        self.instances[i] = decl.instance.clone();
+                    }
+                    None => {
+                        return Err(LmlError::parse(format!(
+                            "override of instance {name:?}: no instance of that name is declared ({origin})"
+                        )));
+                    }
+                }
+            } else if let Some(&i) = self.index.get(name) {
+                return Err(LmlError::parse(format!(
+                    "duplicate instance name in profile: {name} (declared in {} and {origin})",
+                    self.origins[i]
+                )));
+            } else {
+                self.index.insert(name.to_string(), self.instances.len());
+                self.instances.push(decl.instance.clone());
+                self.origins.push(origin.to_string());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Parse an LML profile file into a Profile. Its `import "path"`
+/// directives resolve relative to the file's directory
+/// (kaleidl/kaleidl-rs#87): imported instances come first in import
+/// order, an `override` replaces the same-named instance at its
+/// position, and the file's own instances follow in file order.
 pub fn load_lml_file(path: &str) -> Result<Profile, LmlError> {
-    let source = std::fs::read_to_string(path)
-        .map_err(|err| LmlError::parse(format!("cannot read {path}: {err}")))?;
-    load_lml(&source)
+    load_lml_file_with_imports(path).map(|(profile, _)| profile)
+}
+
+/// [`load_lml_file`] and the files it composed, in composition order
+/// (imported files before the importing file; the root file last).
+pub fn load_lml_file_with_imports(path: &str) -> Result<(Profile, Vec<String>), LmlError> {
+    let mut loader = LmlLoader::new();
+    loader.load_file(Path::new(path))?;
+    validate_lml_instances(&loader.instances)?;
+    Ok((
+        Profile {
+            instances: loader.instances,
+        },
+        loader.composed,
+    ))
+}
+
+/// Parse LML source with a base directory its `import` paths resolve
+/// from — the string API's form of [`load_lml_file`]
+/// (kaleidl/kaleidl-rs#87).
+pub fn load_lml_with_base(source: &str, base_path: &str) -> Result<Profile, LmlError> {
+    let tree = lml_artifact().parse_shape("main", &normalize_line_endings(source))?;
+    let module = lml_module_from_tree(&tree)?;
+    let mut loader = LmlLoader::new();
+    let base = Path::new(base_path);
+    for import in &module.imports {
+        loader.load_file(&base.join(import))?;
+    }
+    loader.merge(&module, "<source>")?;
+    validate_lml_instances(&loader.instances)?;
+    Ok(Profile {
+        instances: loader.instances,
+    })
 }
 
 /// Quote a string value: escape backslashes, quotes and the control
@@ -601,5 +796,118 @@ mod tests {
     fn unquote_strips_escapes() {
         assert_eq!(unquote(r#""a \"b\"""#), "a \"b\"");
         assert_eq!(unquote("plain"), "plain");
+    }
+
+    fn scratch_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("kaleidl-lml-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch dir creates");
+        dir
+    }
+
+    const BASE_LML: &str = "LabelContext \"C\" {\n  name = \"c\"\n}\n\
+        LabelTemplate \"T\" {\n  pattern = \"%n\"\n}\n\
+        Labeller \"L\" {\n  id = \"l\"\n  type = \"clause\"\n  context = ref:(C)\n  \
+        template = ref:(T)\n  sequence = ref:(DecimalNumericSequence)\n}\n";
+
+    #[test]
+    fn a_module_import_composes_and_an_override_replaces_in_place() {
+        let dir = scratch_dir("import-override");
+        std::fs::write(dir.join("base.lml"), BASE_LML).unwrap();
+        std::fs::write(
+            dir.join("child.lml"),
+            "import \"base.lml\"\n\n\
+             override Labeller \"L\" {\n  id = \"l2\"\n  type = \"clause\"\n  \
+             context = ref:(C)\n  template = ref:(T)\n  \
+             sequence = ref:(DecimalNumericSequence)\n}\n\n\
+             LabelTemplate \"U\" {\n  pattern = \"U%n\"\n}\n",
+        )
+        .unwrap();
+        let child = dir.join("child.lml");
+        let (profile, composed) = load_lml_file_with_imports(child.to_str().unwrap()).unwrap();
+        let names: Vec<&str> = profile.instances.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(names, vec!["C", "T", "L", "U"]);
+        assert_eq!(profile.instances[2].prop_str("id"), Some("l2"));
+        assert_eq!(composed.len(), 2);
+        assert!(composed[0].ends_with("base.lml"));
+        assert!(composed[1].ends_with("child.lml"));
+        // The composed profile equals the flattened LML round trip.
+        let flat = profile_to_lml(&profile).unwrap();
+        assert_eq!(load_lml(&flat).unwrap(), profile);
+    }
+
+    #[test]
+    fn an_import_without_a_base_path_is_an_error() {
+        let err = load_lml("import \"base.lml\"\n").unwrap_err();
+        assert!(err.message().contains("base path"), "{}", err.message());
+        let err = load_lml("override LabelStyle \"S\" {\n  name = \"S\"\n}\n").unwrap_err();
+        assert!(err.message().contains("no imported base instance"));
+    }
+
+    #[test]
+    fn import_cycles_and_bad_overrides_are_errors() {
+        let dir = scratch_dir("import-errors");
+        std::fs::write(dir.join("a.lml"), "import \"b.lml\"\n").unwrap();
+        std::fs::write(dir.join("b.lml"), "import \"a.lml\"\n").unwrap();
+        let a = dir.join("a.lml");
+        let err = load_lml_file(a.to_str().unwrap()).unwrap_err();
+        assert!(err.message().contains("import cycle"), "{}", err.message());
+
+        std::fs::write(dir.join("base.lml"), BASE_LML).unwrap();
+        // Override of an unknown instance.
+        let err = load_lml_with_base(
+            "import \"base.lml\"\n\noverride LabelTemplate \"Nope\" {\n  pattern = \"%n\"\n}\n",
+            dir.to_str().unwrap(),
+        )
+        .unwrap_err();
+        assert!(
+            err.message().contains("override of instance"),
+            "{}",
+            err.message()
+        );
+        // Override that changes the instance type.
+        let err = load_lml_with_base(
+            "import \"base.lml\"\n\noverride LabelStyle \"L\" {\n  name = \"S\"\n}\n",
+            dir.to_str().unwrap(),
+        )
+        .unwrap_err();
+        assert!(
+            err.message().contains("changes its type"),
+            "{}",
+            err.message()
+        );
+        // A duplicate name across files is refused without `override`.
+        let err = load_lml_with_base(
+            "import \"base.lml\"\n\nLabelStyle \"L\" {\n  name = \"S\"\n}\n",
+            dir.to_str().unwrap(),
+        )
+        .unwrap_err();
+        assert!(
+            err.message().contains("duplicate instance name"),
+            "{}",
+            err.message()
+        );
+    }
+
+    #[test]
+    fn a_diamond_import_loads_once() {
+        let dir = scratch_dir("import-diamond");
+        std::fs::write(dir.join("base.lml"), BASE_LML).unwrap();
+        std::fs::write(dir.join("b.lml"), "import \"base.lml\"\n").unwrap();
+        std::fs::write(dir.join("c.lml"), "import \"base.lml\"\n").unwrap();
+        let profile = load_lml_with_base(
+            "import \"b.lml\"\nimport \"c.lml\"\n",
+            dir.to_str().unwrap(),
+        )
+        .unwrap();
+        let names: Vec<&str> = profile.instances.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(names, vec!["C", "T", "L"]);
+    }
+
+    #[test]
+    fn a_missing_import_names_the_path() {
+        let dir = scratch_dir("import-missing");
+        let err = load_lml_with_base("import \"absent.lml\"\n", dir.to_str().unwrap()).unwrap_err();
+        assert!(err.message().contains("absent.lml"), "{}", err.message());
     }
 }

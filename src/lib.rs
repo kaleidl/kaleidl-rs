@@ -21,8 +21,8 @@ pub mod lml;
 
 pub use lint::{lint, Finding};
 pub use lml::{
-    load_lml, load_lml_file, profile_from_lml_tree, profile_to_lml, write_instance, LmlError,
-    LML_ARTIFACT, LML_ARTIFACT_CHECKSUM,
+    load_lml, load_lml_file, load_lml_file_with_imports, load_lml_with_base, profile_from_lml_tree,
+    profile_to_lml, write_instance, LmlError, LML_ARTIFACT, LML_ARTIFACT_CHECKSUM,
 };
 
 use serde::{Deserialize, Serialize};
