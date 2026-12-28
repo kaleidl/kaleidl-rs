@@ -22,6 +22,7 @@ fn node(etype: &str, id: &str, context: Option<&str>, number: Option<&str>) -> E
         context: context.map(str::to_string),
         definition: None,
         number: number.map(str::to_string),
+        target: None,
         children: Vec::new(),
     }
 }

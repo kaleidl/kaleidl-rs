@@ -18,6 +18,7 @@ fn parse_element(value: &serde_json::Value) -> Element {
         context: value["context"].as_str().map(str::to_string),
         definition: value["definition"].as_str().map(str::to_string),
         number: value["number"].as_str().map(str::to_string),
+        target: value["target"].as_str().map(str::to_string),
         children: value["children"]
             .as_array()
             .map(|a| a.iter().map(parse_element).collect())
@@ -424,6 +425,7 @@ fn a_manual_result_records_labels_by_identity_and_omits_idless_elements() {
         context: None,
         definition: None,
         number: None,
+        target: None,
         children: Vec::new(),
     };
     result.add(
@@ -451,6 +453,7 @@ fn a_manual_result_records_labels_by_identity_and_omits_idless_elements() {
         context: None,
         definition: None,
         number: None,
+        target: None,
         children: Vec::new(),
     };
     result.add(
@@ -478,6 +481,7 @@ fn elements_add_children_and_iterate_depth_first() {
         context: None,
         definition: None,
         number: None,
+        target: None,
         children: Vec::new(),
     };
     let mut root = Element {
@@ -486,6 +490,7 @@ fn elements_add_children_and_iterate_depth_first() {
         context: None,
         definition: Some("the document".into()),
         number: None,
+        target: None,
         children: Vec::new(),
     };
     let mut clause = element("c1");
@@ -607,6 +612,7 @@ fn engine_accepts_a_resolver_and_element_exposes_label_context() {
         context: Some("ClauseContext".into()),
         definition: None,
         number: None,
+        target: None,
         children: Vec::new(),
     };
     assert_eq!(element.label_context(), Some("ClauseContext"));

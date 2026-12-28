@@ -91,6 +91,7 @@ fn node(etype: &str, id: &str, context: Option<&str>) -> Element {
         context: context.map(str::to_string),
         definition: None,
         number: None,
+        target: None,
         children: Vec::new(),
     }
 }

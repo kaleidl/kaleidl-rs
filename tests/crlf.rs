@@ -45,6 +45,7 @@ fn label_document(profile: kaleidl::Profile) -> HashMap<String, (String, String)
         context: Some("Doc".to_string()),
         definition: Some("the clause".to_string()),
         number: None,
+        target: None,
         children: Vec::new(),
     };
     let mut engine = Engine::new(profile, HashMap::new()).expect("engine build");
