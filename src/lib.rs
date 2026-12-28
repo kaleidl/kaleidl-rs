@@ -665,6 +665,12 @@ pub struct Element {
     /// "10" then 11); any other ("3bis") leaves the counter alone. No
     /// other counter changes.
     pub number: Option<String>,
+    /// The id of another element of the content tree this element
+    /// refers to (kaleidl/kaleidl-rs#103). A template renders the
+    /// target's label through the `%target` placeholders resolved once
+    /// the full walk has labeled every element, so forward references
+    /// and references across a collection's parts work identically.
+    pub target: Option<String>,
     pub children: Vec<Element>,
 }
 
@@ -1222,15 +1228,65 @@ fn resolve_message_with(
 /// value bound is a profile error.
 pub fn render(pattern: &str, b: &Bindings) -> std::result::Result<String, ResolutionError> {
     let messages = catalog_messages(b.labels)?;
-    render_with_catalog(pattern, b, &messages)
+    render_with_catalog(pattern, b, &messages, None)
+}
+
+/// The target placeholder tokens (kaleidl/kaleidl-rs#103): a template
+/// reads the label of the element its `target` names. The forms mirror
+/// the existing placeholders — `%target` is the target's reference form
+/// (as `%parent` is the carrier's global label), `%target_assignment`
+/// its assignment form (as `%self` is the element's own assignment),
+/// `%target_h` its hierarchical path and `%target_parent` the global
+/// label of the target's carrier (the "of Part 2" of a cross-part
+/// citation). A rendered token is a marker until the engine's
+/// [`Engine::resolve_targets`] substitutes the target's rendered forms
+/// once the whole tree is labeled — so forward references resolve.
+const TARGET_MARKER_OPEN: char = '\u{1}';
+const TARGET_MARKER_SEP: char = '\u{2}';
+const TARGET_MARKER_CLOSE: char = '\u{3}';
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum TargetForm {
+    Reference,
+    Assignment,
+    Hierarchical,
+    Parent,
+}
+
+impl TargetForm {
+    fn name(self) -> &'static str {
+        match self {
+            TargetForm::Reference => "reference",
+            TargetForm::Assignment => "assignment",
+            TargetForm::Hierarchical => "hierarchical",
+            TargetForm::Parent => "parent",
+        }
+    }
+
+    fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "reference" => Some(TargetForm::Reference),
+            "assignment" => Some(TargetForm::Assignment),
+            "hierarchical" => Some(TargetForm::Hierarchical),
+            "parent" => Some(TargetForm::Parent),
+            _ => None,
+        }
+    }
+}
+
+fn has_target_marker(text: &str) -> bool {
+    text.as_bytes().contains(&(TARGET_MARKER_OPEN as u8))
 }
 
 /// [`render`] over an already-parsed catalog — the engine's render
-/// path, which shares one parse across every entry.
+/// path, which shares one parse across every entry. `target` is the
+/// element's `target` id: a `%target…` token renders a marker the
+/// engine resolves after the walk.
 fn render_with_catalog(
     pattern: &str,
     b: &Bindings,
     messages: &HashMap<String, rhoella::Message>,
+    target: Option<&str>,
 ) -> std::result::Result<String, ResolutionError> {
     const TOKENS: [(&str, &str); 5] = [
         ("%pn", "pn"),
@@ -1238,6 +1294,12 @@ fn render_with_catalog(
         ("%self", "self"),
         ("%h", "h"),
         ("%n", "n"),
+    ];
+    const TARGET_TOKENS: [(&str, TargetForm); 4] = [
+        ("%target_assignment", TargetForm::Assignment),
+        ("%target_parent", TargetForm::Parent),
+        ("%target_h", TargetForm::Hierarchical),
+        ("%target", TargetForm::Reference),
     ];
     let mut out = String::new();
     let bytes = pattern.as_bytes();
@@ -1265,6 +1327,28 @@ fn render_with_catalog(
                                 pattern, token
                             )));
                         }
+                    }
+                }
+                index += token.len();
+                continue;
+            }
+            if let Some((token, form)) = TARGET_TOKENS
+                .iter()
+                .find(|(t, _)| pattern[index..].starts_with(*t))
+            {
+                match target {
+                    Some(id) => {
+                        out.push(TARGET_MARKER_OPEN);
+                        out.push_str(form.name());
+                        out.push(TARGET_MARKER_SEP);
+                        out.push_str(id);
+                        out.push(TARGET_MARKER_CLOSE);
+                    }
+                    None => {
+                        return Err(ResolutionError(format!(
+                            "template {:?} uses {} but the element has no target",
+                            pattern, token
+                        )));
                     }
                 }
                 index += token.len();
@@ -1971,6 +2055,9 @@ struct Entry {
     labeller_name: String,
     labeller_id: Option<String>,
     carrier_entry: Option<usize>,
+    /// The element's `target` id — the element whose label the
+    /// `%target…` placeholders render (kaleidl/kaleidl-rs#103).
+    target: Option<String>,
     position: Option<usize>,
     raw_value: Option<String>,
     parent_hier: Option<String>,
@@ -2320,6 +2407,7 @@ impl Engine {
             labeller_name,
             labeller_id,
             carrier_entry: scope_entry,
+            target: element.target.clone(),
             position,
             raw_value,
             parent_hier,
@@ -2473,7 +2561,65 @@ impl Engine {
         for i in 0..self.plan.len() {
             self.render_entry(i)?;
         }
+        self.resolve_targets()?;
         self.rebuild_result();
+        Ok(())
+    }
+
+    /// Substitutes the `%target…` markers (kaleidl/kaleidl-rs#103) from
+    /// the completed label map: an id lookup over the labeled elements
+    /// (the same map `labels_by_element_id` exposes), so a forward
+    /// reference — the target labeled later in the walk — and a
+    /// reference across a collection's parts resolve the same way. A
+    /// target whose own label carries a marker resolves recursively; a
+    /// cycle is an error.
+    fn resolve_targets(&mut self) -> std::result::Result<(), Error> {
+        let has_markers = self.plan.iter().any(|entry| {
+            entry.local.as_deref().is_some_and(has_target_marker)
+                || entry.global.as_deref().is_some_and(has_target_marker)
+        });
+        if !has_markers {
+            return Ok(());
+        }
+        let mut by_id: HashMap<String, usize> = HashMap::new();
+        for (index, entry) in self.plan.iter().enumerate() {
+            if !entry.element_id.is_empty() {
+                by_id.insert(entry.element_id.clone(), index);
+            }
+        }
+        let local: Vec<Option<String>> = self.plan.iter().map(|e| e.local.clone()).collect();
+        let global: Vec<Option<String>> = self.plan.iter().map(|e| e.global.clone()).collect();
+        let hierarchical: Vec<Option<String>> =
+            self.plan.iter().map(|e| e.hierarchical.clone()).collect();
+        let carrier: Vec<Option<usize>> = self.plan.iter().map(|e| e.carrier_entry).collect();
+        let mut resolved: Vec<(Option<String>, Option<String>)> =
+            Vec::with_capacity(self.plan.len());
+        {
+            let mut resolver = TargetResolver {
+                by_id,
+                local: &local,
+                global: &global,
+                hierarchical: &hierarchical,
+                carrier: &carrier,
+                cache: HashMap::new(),
+                stack: Vec::new(),
+            };
+            for index in 0..self.plan.len() {
+                let local_text = match &local[index] {
+                    Some(text) if has_target_marker(text) => Some(resolver.expand(text)?),
+                    other => other.clone(),
+                };
+                let global_text = match &global[index] {
+                    Some(text) if has_target_marker(text) => Some(resolver.expand(text)?),
+                    other => other.clone(),
+                };
+                resolved.push((local_text, global_text));
+            }
+        }
+        for (index, (local_text, global_text)) in resolved.into_iter().enumerate() {
+            self.plan[index].local = local_text;
+            self.plan[index].global = global_text;
+        }
         Ok(())
     }
 
@@ -2481,13 +2627,14 @@ impl Engine {
     /// of its counter key and fills `local` / `global`; returns whether
     /// either rendered form changed.
     fn render_entry(&mut self, i: usize) -> std::result::Result<bool, Error> {
-        let (labeller_index, labeller_name, parent_hier, counter_key) = {
+        let (labeller_index, labeller_name, parent_hier, counter_key, target) = {
             let entry = &self.plan[i];
             (
                 entry.labeller_index,
                 entry.labeller_name.clone(),
                 entry.parent_hier.clone(),
                 entry.counter_key.clone(),
+                entry.target.clone(),
             )
         };
         let total = self.counts.get(counter_key.as_str()).copied().unwrap_or(1);
@@ -2513,7 +2660,7 @@ impl Engine {
             self_: None,
             labels: &self.labels_input,
         };
-        let local = render_with_catalog(&local_pattern, &bindings, &catalog)?;
+        let local = render_with_catalog(&local_pattern, &bindings, &catalog, target.as_deref())?;
         let global_refs = labeller.refs("global_template");
         let global = if global_refs.is_empty() {
             local.clone()
@@ -2526,7 +2673,7 @@ impl Engine {
                 self_: Some(local.clone()),
                 ..bindings
             };
-            render_with_catalog(&global_pattern, &bindings, &catalog)?
+            render_with_catalog(&global_pattern, &bindings, &catalog, target.as_deref())?
         };
         let entry = &mut self.plan[i];
         // Whether a rendered form moved — what a relabel's `%parent`
@@ -2883,6 +3030,19 @@ impl Engine {
                 break;
             }
         }
+        // A target reference (`%target…`, kaleidl/kaleidl-rs#103) resolves
+        // against the whole label map: a target elsewhere in the tree
+        // may have moved in the replay. With any target in the plan,
+        // render the whole plan again and rebuild, so every reference
+        // is re-resolved; the incremental reuse is skipped.
+        if self.plan.iter().any(|entry| entry.target.is_some()) {
+            self.render()?;
+            let replacement = Snapshot::new(subtree);
+            if let Some(root) = self.snapshot.as_mut() {
+                splice_snapshot(root, path, replacement)?;
+            }
+            return Ok(self);
+        }
         let old_index = |i: usize| -> Option<usize> {
             if i < start {
                 Some(i)
@@ -2909,6 +3069,93 @@ impl Engine {
             splice_snapshot(root, path, replacement)?;
         }
         Ok(self)
+    }
+}
+
+/// Expands the `%target…` markers of one labeling run against the
+/// plan's label map (kaleidl/kaleidl-rs#103): a marker names a target
+/// element id and a label form; the form resolves recursively so a
+/// target that is itself a reference resolves too. `stack` holds the
+/// (entry, form) pair being expanded for cycle detection, `cache` the
+/// forms already expanded.
+struct TargetResolver<'a> {
+    by_id: HashMap<String, usize>,
+    local: &'a [Option<String>],
+    global: &'a [Option<String>],
+    hierarchical: &'a [Option<String>],
+    carrier: &'a [Option<usize>],
+    cache: HashMap<(usize, TargetForm), String>,
+    stack: Vec<(usize, TargetForm)>,
+}
+
+impl TargetResolver<'_> {
+    fn expand(&mut self, text: &str) -> std::result::Result<String, Error> {
+        if !has_target_marker(text) {
+            return Ok(text.to_string());
+        }
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(at) = rest.find(TARGET_MARKER_OPEN) {
+            out.push_str(&rest[..at]);
+            let after = &rest[at + TARGET_MARKER_OPEN.len_utf8()..];
+            let sep = after.find(TARGET_MARKER_SEP).ok_or_else(|| {
+                Error::Other("malformed target marker in a rendered label".to_string())
+            })?;
+            let form = TargetForm::from_name(&after[..sep]).ok_or_else(|| {
+                Error::Other("malformed target marker in a rendered label".to_string())
+            })?;
+            let after_sep = &after[sep + TARGET_MARKER_SEP.len_utf8()..];
+            let close = after_sep.find(TARGET_MARKER_CLOSE).ok_or_else(|| {
+                Error::Other("malformed target marker in a rendered label".to_string())
+            })?;
+            let id = &after_sep[..close];
+            out.push_str(&self.value(id, form)?);
+            rest = &after_sep[close + TARGET_MARKER_CLOSE.len_utf8()..];
+        }
+        out.push_str(rest);
+        Ok(out)
+    }
+
+    fn value(&mut self, id: &str, form: TargetForm) -> std::result::Result<String, Error> {
+        let Some(&index) = self.by_id.get(id) else {
+            return Err(ResolutionError(format!(
+                "target reference names no labeled element: {id:?}"
+            ))
+            .into());
+        };
+        let key = (index, form);
+        if let Some(value) = self.cache.get(&key) {
+            return Ok(value.clone());
+        }
+        if self.stack.contains(&key) {
+            return Err(
+                ResolutionError(format!("cyclic target reference through element {id:?}")).into(),
+            );
+        }
+        let raw: String = match form {
+            TargetForm::Reference => self.global[index].clone().unwrap_or_default(),
+            TargetForm::Assignment => self.local[index].clone().unwrap_or_default(),
+            TargetForm::Hierarchical => match self.hierarchical[index].clone() {
+                Some(hierarchical) => hierarchical,
+                None => {
+                    return Err(ResolutionError(format!(
+                        "template uses %target_h but the target element {id:?} has no \
+                         hierarchical label"
+                    ))
+                    .into());
+                }
+            },
+            TargetForm::Parent => match self.carrier[index] {
+                Some(carrier) => self.global[carrier].clone().unwrap_or_default(),
+                None => String::new(),
+            },
+        };
+        self.stack.push(key);
+        let expanded = self.expand(&raw);
+        self.stack.pop();
+        let expanded = expanded?;
+        self.cache.insert(key, expanded.clone());
+        Ok(expanded)
     }
 }
 
