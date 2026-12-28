@@ -22,6 +22,7 @@ fn parse_element(value: &serde_json::Value) -> Option<kaleidl::Element> {
         context: value["context"].as_str().map(str::to_string),
         definition: value["definition"].as_str().map(str::to_string),
         number: value["number"].as_str().map(str::to_string),
+        target: value["target"].as_str().map(str::to_string),
         children: value["children"]
             .as_array()
             .map(|items| items.iter().filter_map(parse_element).collect())
@@ -81,6 +82,7 @@ fuzz_target!(|data: &[u8]| {
             context: root.context.clone(),
             definition: None,
             number: None,
+            target: None,
             children: Vec::new(),
         },
     };

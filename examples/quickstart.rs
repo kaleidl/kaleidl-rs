@@ -12,6 +12,7 @@ fn element(etype: &str, id: &str, context: &str) -> Element {
         context: Some(context.into()),
         definition: None,
         number: None,
+        target: None,
         children: Vec::new(),
     }
 }

@@ -7,6 +7,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Cross-references (kaleidl/kaleidl-rs#103): a collection is one content
+  tree, and any element may name a `target` — the id of another element
+  of the tree — whose label its template renders through the `%target`
+  placeholders: `%target` (the target's reference form),
+  `%target_assignment`, `%target_h` (its hierarchical path) and
+  `%target_parent` (the global label of the target's carrier — the "of
+  Part 2" of a cross-part citation). The placeholders resolve after the
+  whole walk from the id-keyed label map, so forward references and
+  references across a collection's parts work identically; a chained
+  reference resolves recursively and a cycle is an error. `Element`
+  gains `target: Option<String>`; the document JSON reads it.
 - Coverage-guided fuzzing (kaleidl/kaleidl-testsuite#96): the `fuzz/`
   crate's `lml`, `yaml` and `label` targets (cargo-fuzz) and a nightly
   workflow. What the first runs found, fixed here: a document of blank
