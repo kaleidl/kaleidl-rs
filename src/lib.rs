@@ -2589,11 +2589,8 @@ impl Engine {
         }
         let local: Vec<Option<String>> = self.plan.iter().map(|e| e.local.clone()).collect();
         let global: Vec<Option<String>> = self.plan.iter().map(|e| e.global.clone()).collect();
-        let hierarchical: Vec<Option<String>> = self
-            .plan
-            .iter()
-            .map(|e| e.hierarchical.clone())
-            .collect();
+        let hierarchical: Vec<Option<String>> =
+            self.plan.iter().map(|e| e.hierarchical.clone()).collect();
         let carrier: Vec<Option<usize>> = self.plan.iter().map(|e| e.carrier_entry).collect();
         let mut resolved: Vec<(Option<String>, Option<String>)> =
             Vec::with_capacity(self.plan.len());
@@ -3131,10 +3128,9 @@ impl TargetResolver<'_> {
             return Ok(value.clone());
         }
         if self.stack.contains(&key) {
-            return Err(ResolutionError(format!(
-                "cyclic target reference through element {id:?}"
-            ))
-            .into());
+            return Err(
+                ResolutionError(format!("cyclic target reference through element {id:?}")).into(),
+            );
         }
         let raw: String = match form {
             TargetForm::Reference => self.global[index].clone().unwrap_or_default(),

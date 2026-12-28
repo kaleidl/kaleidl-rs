@@ -117,28 +117,22 @@ fn collection() -> Element {
     collection.children = vec![
         part(
             "p1",
-            vec![
-                el("clause", "p1_c1"),
-                {
-                    let mut c = el("clause", "p1_c2");
-                    c.children = vec![
-                        citation("citation", "p1_cit", Some("p2_c1")),
-                        citation("forms_citation", "p1_forms", Some("p2_c2")),
-                    ];
-                    c
-                },
-            ],
+            vec![el("clause", "p1_c1"), {
+                let mut c = el("clause", "p1_c2");
+                c.children = vec![
+                    citation("citation", "p1_cit", Some("p2_c1")),
+                    citation("forms_citation", "p1_forms", Some("p2_c2")),
+                ];
+                c
+            }],
         ),
         part(
             "p2",
-            vec![
-                el("clause", "p2_c1"),
-                {
-                    let mut c = el("clause", "p2_c2");
-                    c.children = vec![cross_citation("p2_cit", Some("p1_c2"))];
-                    c
-                },
-            ],
+            vec![el("clause", "p2_c1"), {
+                let mut c = el("clause", "p2_c2");
+                c.children = vec![cross_citation("p2_cit", Some("p1_c2"))];
+                c
+            }],
         ),
     ];
     collection
@@ -182,21 +176,25 @@ fn a_collection_is_one_tree_and_a_citation_renders_its_targets_label() {
     // `%target` is the target's reference form; the target is later in
     // the walk (a forward reference).
     assert_eq!(label_of(&engine, "p1_cit").value, "see Clause 2.1");
-    assert_eq!(label_of(&engine, "p1_forms").value, "Clause 2.2|2.2|2.2|Part 2");
+    assert_eq!(
+        label_of(&engine, "p1_forms").value,
+        "Clause 2.2|2.2|2.2|Part 2"
+    );
     // `%target_parent` is the global label of the target's carrier: the
     // "of Part 1" of a reference into another part.
-    assert_eq!(label_of(&engine, "p2_cit").value, "see Clause 1.2 of Part 1");
+    assert_eq!(
+        label_of(&engine, "p2_cit").value,
+        "see Clause 1.2 of Part 1"
+    );
 }
 
 #[test]
 fn target_references_chain_and_resolve_recursively() {
     let profile = kaleidl::load_lml(COLLECTION_PROFILE).expect("profile loads");
-    let mut p1 = part(
-        "p1",
-        vec![el("clause", "p1_c1"), el("clause", "p1_c2")],
-    );
+    let mut p1 = part("p1", vec![el("clause", "p1_c1"), el("clause", "p1_c2")]);
     // A citation of a citation: its target's own label is a reference.
-    p1.children.push(citation("citation", "first", Some("p1_c2")));
+    p1.children
+        .push(citation("citation", "first", Some("p1_c2")));
     p1.children
         .push(citation("citation", "second", Some("first")));
     let mut tree = el("collection", "coll");
@@ -215,13 +213,13 @@ fn target_errors_name_the_problem() {
     // A target id that names no labeled element.
     let mut tree = el("collection", "coll");
     tree.context = Some("CollectionContext".to_string());
-    tree.children = vec![part(
-        "p1",
-        vec![citation("citation", "c", Some("absent"))],
-    )];
+    tree.children = vec![part("p1", vec![citation("citation", "c", Some("absent"))])];
     let mut engine = Engine::new(profile.clone(), HashMap::new()).expect("engine");
     let err = label_error(&mut engine, &tree);
-    assert!(err.contains("target reference names no labeled element"), "{err}");
+    assert!(
+        err.contains("target reference names no labeled element"),
+        "{err}"
+    );
 
     // `%target` on an element that carries no target.
     let mut tree = el("collection", "coll");
@@ -229,7 +227,10 @@ fn target_errors_name_the_problem() {
     tree.children = vec![part("p1", vec![citation("citation", "c", None)])];
     let mut engine = Engine::new(profile.clone(), HashMap::new()).expect("engine");
     let err = label_error(&mut engine, &tree);
-    assert!(err.contains("uses %target but the element has no target"), "{err}");
+    assert!(
+        err.contains("uses %target but the element has no target"),
+        "{err}"
+    );
 
     // A cycle through two citations.
     let mut tree = el("collection", "coll");
@@ -267,28 +268,30 @@ fn relabel_re_resolves_target_references() {
     let tree = collection();
     let mut engine = Engine::new(profile.clone(), HashMap::new()).expect("engine");
     engine.label(&tree).expect("labels");
-    assert_eq!(label_of(&engine, "p2_cit").value, "see Clause 1.2 of Part 1");
+    assert_eq!(
+        label_of(&engine, "p2_cit").value,
+        "see Clause 1.2 of Part 1"
+    );
 
     // Insert a clause before p1_c2: every later clause of part 1 moves
     // by one, and the citation in part 2 must follow its target.
     let moved = part(
         "p1",
-        vec![
-            el("clause", "p1_c1"),
-            el("clause", "p1_new"),
-            {
-                let mut c = el("clause", "p1_c2");
-                c.children = vec![
-                    citation("citation", "p1_cit", Some("p2_c1")),
-                    citation("forms_citation", "p1_forms", Some("p2_c2")),
-                ];
-                c
-            },
-        ],
+        vec![el("clause", "p1_c1"), el("clause", "p1_new"), {
+            let mut c = el("clause", "p1_c2");
+            c.children = vec![
+                citation("citation", "p1_cit", Some("p2_c1")),
+                citation("forms_citation", "p1_forms", Some("p2_c2")),
+            ];
+            c
+        }],
     );
     engine.relabel(&[0], &moved).expect("relabel");
     assert_eq!(label_of(&engine, "p1_c2").value, "1.3");
-    assert_eq!(label_of(&engine, "p2_cit").value, "see Clause 1.3 of Part 1");
+    assert_eq!(
+        label_of(&engine, "p2_cit").value,
+        "see Clause 1.3 of Part 1"
+    );
     assert_eq!(label_of(&engine, "p1_cit").value, "see Clause 2.1");
 
     // The relabel equals a full label of the edited tree.
