@@ -65,20 +65,22 @@ pkg.set_cldr_artifact("plural-rules.json", text);     // one artifact per manife
   position, the assigning labeller), the same record the `manifest` bin
   and the Ruby CLI's `--format manifest` print
 
-## npm package
+## npm distribution
 
-The generated `wasm/pkg` directory is an npm package: `wasm/npm-package.json`
-is the manifest (name `kaleidl-wasm`, ESM entry `kaleidl_wasm.js`, types
-`kaleidl_wasm.d.ts`, the `.wasm` beside them) and the crate's version is
-written into its placeholder `version` by CI and by the `release-wasm`
-workflow, which publishes it to npm via Trusted Publishing (the npm
-package registers kaleidl/kaleidl-rs, workflow `release-wasm.yml`, as its
-trusted publisher). CI uploads the same directory as the
-`kaleidl-wasm-pkg` artifact.
+The npm distribution of the wasm core is the bare `kaleidl` package
+(kaleidl/kaleidl-ts) — the package is called `kaleidl`, unscoped, and
+carries the wasm bindings as its `kaleidl/wasm` export
+(kaleidl/kaleidl-rs#79). There is no separate `kaleidl-wasm` npm
+package: the kaleidl-ts release workflow builds the core at its pinned
+`WASM_CORE_REF` into the published package's `wasm/` directory.
 
 ```js
-import init, { label } from "kaleidl-wasm";
+import init, { label } from "kaleidl/wasm";
 
 await init();
 const labels = label(profileText, documentJson);   // JSON by element id
 ```
+
+CI still uploads the generated `wasm/pkg` directory as the
+`kaleidl-wasm-pkg` artifact, and the site and the testsuite consume it
+as a directory (`KALEIDL_WASM_PKG`).

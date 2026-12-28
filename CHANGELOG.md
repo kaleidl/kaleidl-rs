@@ -7,6 +7,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- LML module system (kaleidl/kaleidl-rs#87): a profile may be a module —
+  a top-level `import "path"` directive adopts another LML file's
+  instances (resolved relative to the importing file's directory,
+  depth-first, a diamond loads once, a cycle is an error) and an
+  `override` keyword on an instance replaces the same-named imported
+  instance at its position (same type required). The re-baked `ladl`
+  artifact gains the two statements (seal `sha256:1b1e67d3…`);
+  `load_lml_file`/`load_profile` resolve modules, `load_lml` refuses an
+  import without a base path, and `load_lml_with_base` /
+  `load_lml_file_with_imports` complete the API.
 - Coverage-guided fuzzing (kaleidl/kaleidl-testsuite#96): the `fuzz/`
   crate's `lml`, `yaml` and `label` targets (cargo-fuzz) and a nightly
   workflow. What the first runs found, fixed here: a document of blank
@@ -62,6 +72,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- The wasm core's npm distribution is the bare `kaleidl` package
+  (kaleidl/kaleidl-ts), as its `kaleidl/wasm` export
+  (kaleidl/kaleidl-rs#79): the separate `kaleidl-wasm` npm package and
+  the `release-wasm` workflow are retired — the CI `wasm` job still
+  uploads the `wasm/pkg` directory as the `kaleidl-wasm-pkg` artifact
+  the site and the testsuite consume.
 - Relabel cost follows the labels that move (kaleidl/kaleidl-rs#91): each
   plan entry carries its counter key (built once, not per lookup), an
   entry whose position did not move keeps its sequence value (no

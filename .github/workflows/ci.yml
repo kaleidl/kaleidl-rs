@@ -92,16 +92,11 @@ jobs:
           if [ ! -x "$HOME/.cargo/bin/wasm-bindgen" ] || ! "$HOME/.cargo/bin/wasm-bindgen" --version | grep -q "$version"; then
             cargo install wasm-bindgen-cli --version "$version" --locked
           fi
-      - name: Generate the npm package (wasm/pkg)
+      - name: Generate the wasm bindings (wasm/pkg)
         run: wasm-bindgen --target web --out-dir wasm/pkg wasm/target/wasm32-unknown-unknown/release/kaleidl_wasm.wasm
-      # The npm manifest is checked in as wasm/npm-package.json with a
-      # placeholder version; the crate's version is written into the
-      # generated package (the release-wasm workflow publishes it).
-      - name: Write the npm manifest (wasm/pkg/package.json)
-        run: |
-          version=$(awk '/^version = /{gsub(/version = "/, ""); gsub(/"/, ""); print; exit}' wasm/Cargo.toml)
-          sed "s/\"0.0.0\"/\"$version\"/" wasm/npm-package.json > wasm/pkg/package.json
-          head -4 wasm/pkg/package.json
+      # The npm distribution of the wasm core is the `kaleidl/wasm`
+      # export of the kaleidl-ts `kaleidl` package (kaleidl/kaleidl-rs#79);
+      # this directory is consumed as a build artifact (site, testsuite).
       - uses: actions/upload-artifact@v7
         with:
           name: kaleidl-wasm-pkg
