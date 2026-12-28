@@ -82,6 +82,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- The YAML-realization loader uses `serde_yaml_ng` 0.10 — the maintained
+  fork of the deprecated `serde_yaml` 0.9.34+deprecated — through the
+  dependency rename in `Cargo.toml` (`serde_yaml = { package =
+  "serde_yaml_ng", version = "0.10" }`); the loader's behaviour and the
+  validation surface are unchanged (kaleidl/kaleidl-rs#97).
 - The wasm core's npm distribution is the bare `kaleidl` package
   (kaleidl/kaleidl-ts), as its `kaleidl/wasm` export
   (kaleidl/kaleidl-rs#79): the separate `kaleidl-wasm` npm package and
