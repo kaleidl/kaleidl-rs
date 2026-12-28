@@ -82,6 +82,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- The vendored LML `ladl` grammar artifact follows parsanol/grammars'
+  re-baked capture-token seal (`sha256:8589c19b…`, parsanol 1.8.18.3):
+  the registry's `ladl` grammar marks every lexical keyword and
+  punctuation token as a named capture, so the tree mapper strips those
+  capture-only nodes (`decapture`) and unwraps the `definition`
+  shorthand's key capture before mapping — the profile model and every
+  label are unchanged.
 - The YAML-realization loader uses `serde_yaml_ng` 0.10 — the maintained
   fork of the deprecated `serde_yaml` 0.9.34+deprecated — through the
   dependency rename in `Cargo.toml` (`serde_yaml = { package =

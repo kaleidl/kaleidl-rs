@@ -3,8 +3,8 @@
 //!
 //! Provenance: parsanol/grammars grammars/ladl.parg (the `ladl` flavor,
 //! the MN 112 LADL labeling-profile realization), artifact
-//! sha256:1b1e67d30004c56b6dffc487ba901b95e9629a3d840c695462ec5ce4ba48e018,
-//! compiled with parsanol 1.8.18.2. This seal carries the module syntax
+//! sha256:8589c19b551a97bdd94c20320c14bf45a4d0bb3b23ada2b47d69dfba9a6e8608,
+//! compiled with parsanol 1.8.18.3. This seal carries the module syntax
 //! of kaleidl/kaleidl-rs#87 on top of the previous ladl source: the
 //! top-level `import "path"` directive and the `override` instance
 //! keyword. The registry's corpus freezes the kaleidl golden fixtures.
@@ -34,7 +34,7 @@ pub const LML_ARTIFACT: &str = include_str!("lml-artifact.json");
 /// The artifact seal — the checksum the envelope carries; verified on
 /// every load by the parsanol runtime.
 pub const LML_ARTIFACT_CHECKSUM: &str =
-    "sha256:1b1e67d30004c56b6dffc487ba901b95e9629a3d840c695462ec5ce4ba48e018";
+    "sha256:8589c19b551a97bdd94c20320c14bf45a4d0bb3b23ada2b47d69dfba9a6e8608";
 
 /// LML loading failure: artifact verification, parse rejection, or a
 /// tree that does not carry the instance shape the mapper expects.
@@ -348,9 +348,86 @@ fn normalize_line_endings(source: &str) -> String {
     out
 }
 
+/// The lexical-token captures the parsanol/grammars `ladl` artifact adds
+/// around keywords and punctuation (the registry's grammar marks every
+/// lexical token for appearance bindings). They carry no data for the
+/// instance model; [`decapture`] strips them so the mapper sees the tree
+/// shape the earlier seal carried.
+const CAPTURE_TOKENS: [&str; 21] = [
+    "keyword_instance",
+    "keyword_isa",
+    "keyword_definition",
+    "keyword_ref",
+    "keyword_import",
+    "lt_header",
+    "equals_attr",
+    "semicolon_isa",
+    "colon_ref",
+    "lparen_ref",
+    "rparen_ref",
+    "lbrace_attr_block",
+    "rbrace_attr_block",
+    "lbrace_inline_block",
+    "rbrace_inline_block",
+    "lbrace_prose_block",
+    "rbrace_prose_block",
+    "lbracket_array",
+    "rbracket_array",
+    "comma_array",
+    "comma_array_trailing",
+];
+
+fn is_capture_token(key: &str) -> bool {
+    CAPTURE_TOKENS.contains(&key)
+}
+
+/// Strip the registry artifact's lexical-token captures from a parse
+/// tree (kaleidl/kaleidl-rs#87): capture-only nodes (punctuation and
+/// keywords) are dropped, and the `definition` shorthand's key capture
+/// (`key: { keyword_definition: span }`) unwraps to the span.
+fn decapture(node: &Value) -> Value {
+    match node {
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .filter_map(|item| {
+                    let cleaned = decapture(item);
+                    match &cleaned {
+                        Value::Object(map) if map.is_empty() => None,
+                        _ => Some(cleaned),
+                    }
+                })
+                .collect(),
+        ),
+        Value::Object(map) => {
+            let mut out = Map::new();
+            for (key, value) in map {
+                if is_capture_token(key) {
+                    continue;
+                }
+                if key == "key" {
+                    if let Some(inner) = value.get("keyword_definition") {
+                        out.insert(key.clone(), inner.clone());
+                        continue;
+                    }
+                }
+                out.insert(key.clone(), decapture(value));
+            }
+            Value::Object(out)
+        }
+        other => other.clone(),
+    }
+}
+
+/// Parse LML source to the parse-tree shape the mapper consumes.
+fn parse_lml_shape(source: &str) -> Result<Value, LmlError> {
+    let tree = lml_artifact().parse_shape("main", &normalize_line_endings(source))?;
+    Ok(decapture(&tree))
+}
+
 /// Parse LML source (the textual MN 112 realization) into a Profile.
 pub fn load_lml(source: &str) -> Result<Profile, LmlError> {
-    let tree = lml_artifact().parse_shape("main", &normalize_line_endings(source))?;
+    let tree = parse_lml_shape(source)?;
     profile_from_lml_tree(&tree)
 }
 
@@ -400,7 +477,7 @@ impl LmlLoader {
         let source = std::fs::read_to_string(&canonical).map_err(|err| {
             LmlError::parse(format!("cannot read {}: {err}", canonical.display()))
         })?;
-        let tree = lml_artifact().parse_shape("main", &normalize_line_endings(&source))?;
+        let tree = parse_lml_shape(&source)?;
         let module = lml_module_from_tree(&tree)?;
         let dir = canonical
             .parent()
@@ -484,7 +561,7 @@ pub fn load_lml_file_with_imports(path: &str) -> Result<(Profile, Vec<String>), 
 /// from — the string API's form of [`load_lml_file`]
 /// (kaleidl/kaleidl-rs#87).
 pub fn load_lml_with_base(source: &str, base_path: &str) -> Result<Profile, LmlError> {
-    let tree = lml_artifact().parse_shape("main", &normalize_line_endings(source))?;
+    let tree = parse_lml_shape(source)?;
     let module = lml_module_from_tree(&tree)?;
     let mut loader = LmlLoader::new();
     let base = Path::new(base_path);
