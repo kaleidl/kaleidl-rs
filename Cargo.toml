@@ -13,6 +13,7 @@ categories = ["text-processing"]
 # with the core crate.
 exclude = ["wasm"]
 [dependencies]
+precono = "0.1"
 rhoella = "0.3.63"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
