@@ -75,6 +75,9 @@ fn main() {
 
 A runnable quickstart lives in [`examples/quickstart.rs`](examples/quickstart.rs)
 (`cargo run --example quickstart`).
+[`examples/flatten.rs`](examples/flatten.rs) prints a profile's canonical
+flattened LML (`profile_to_lml`) — the composed form of an LML module:
+`cargo run --example flatten -- <profile.lml>`.
 
 `value` is the label on the element; `reference` is how other elements
 cite it. Nested sections chain through their parents (`1.1`, `A.1.2`, …).
