@@ -16,9 +16,16 @@
 //! lookups, and `Element` completeness (`definition`, `add_child`,
 //! depth-first iteration).
 
+pub mod diagnostics;
 pub mod lint;
 pub mod lml;
 
+pub use diagnostics::{
+    channel_handler, clear_channel_handler, diagnostic_for, diagnostic_for_finding,
+    diagnostic_for_lml, lint_diagnostics, log, set_channel_handler, ChannelHandler, ChannelLogger,
+    NullHandler,
+};
+pub use diagnostics::{channels as precono_channels, profile as precono_profile};
 pub use lint::{lint, Finding};
 pub use lml::{
     load_lml, load_lml_file, load_lml_file_with_imports, load_lml_with_base, profile_from_lml_tree,
@@ -40,10 +47,12 @@ pub fn load_profile(path: &str) -> std::result::Result<Profile, Error> {
         .extension()
         .and_then(std::ffi::OsStr::to_str)
         .map(|ext| ext.to_ascii_lowercase());
-    match extension.as_deref() {
-        Some("yaml") | Some("yml") => load_yaml_file(path),
-        _ => load_lml_file(path).map_err(Error::from),
-    }
+    let profile = match extension.as_deref() {
+        Some("yaml") | Some("yml") => load_yaml_file(path)?,
+        _ => load_lml_file(path).map_err(Error::from)?,
+    };
+    diagnostics::log_profile_loaded(path, profile.instances.len());
+    Ok(profile)
 }
 
 /// Parse a YAML-profile source string into a Profile (the gem's

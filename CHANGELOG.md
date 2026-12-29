@@ -5,6 +5,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Precono diagnostics and channels (kaleidl/kaleidl-rs#121): the core
+  exposes the `kaleidl` Precono profile fragment (`precono_profile()`,
+  `precono_channels()`) — the `KALEIDL_*` diagnostic codes (the four
+  core failure codes plus the five lint finding codes) and the declared
+  `kaleidl.profile` channel — validated by `precono::validate_profile`.
+  Failures are API data: `diagnostic_for(&Error)` /
+  `Error::diagnostic()` and `LmlError::diagnostic()` map each error kind
+  (`KALEIDL_PARSE_ERROR`, `KALEIDL_RESOLUTION_ERROR`,
+  `KALEIDL_SEQUENCE_EXHAUSTED`, `KALEIDL_ERROR`), and
+  `Finding::diagnostic()` / `lint_diagnostics()` map lint findings. A
+  `ChannelLogger` accepts declared channels only, filters below the
+  channel's declared level, and delivers `precono::LogEvent` values to a
+  host-installed `ChannelHandler` (`set_channel_handler`); the default
+  `NullHandler` discards everything, and `load_profile` emits a
+  `kaleidl.profile` event to the installed handler.
+
 ### Changed
 
 - Vectors at kaleidl-testsuite v0.1.10 (the LML modules, collection
