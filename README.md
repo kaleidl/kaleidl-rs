@@ -98,7 +98,8 @@ lint: `kaleidl::lint(&profile)` / `Profile::lint()` — instances no path
 from the style reaches, contexts no labeller labels in, labellers
 without a template, duplicate labeller ids, sequences shadowing a
 built-in; the bin prints one finding per line and exits 1 on an
-`error`).
+`error`, and `--format json|sarif` (or `--sarif`) prints the findings
+array or the Precono-projected SARIF 2.1.0 document).
 
 A nightly coverage-guided fuzz job (`cargo +nightly fuzz run lml|yaml|label`
 under `fuzz/`, kaleidl/kaleidl-testsuite#96) offers arbitrary bytes to the

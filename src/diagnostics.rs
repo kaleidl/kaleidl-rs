@@ -2,33 +2,74 @@
 //! shared diagnostics-and-channels contract (precono.org) as API data.
 //!
 //! * [`profile`] is the `kaleidl` profile fragment — the diagnostic-code
-//!   dictionary and the declared `kaleidl.profile` channel — validated
-//!   by [`precono::validate_profile`] and aggregated by a host into a
-//!   [`precono::Registry`].
+//!   dictionary, the declared `kaleidl.profile` channel and the
+//!   `kaleidl.instance` / `kaleidl.path` extensions, each with its data
+//!   classification — validated by [`precono::validate_profile`] and
+//!   aggregated by a host into a [`precono::Registry`].
 //! * [`diagnostic_for`] / [`Error::diagnostic`] / [`LmlError::diagnostic`]
 //!   map a core failure to its `KALEIDL_*` [`precono::Diagnostic`];
-//!   [`Finding::diagnostic`] maps a [`lint`](crate::lint) finding.
+//!   [`Finding::diagnostic`] maps a [`lint`](crate::lint) finding and
+//!   attaches a validated [`precono::Fix`] where a machine-applicable
+//!   remediation exists. Every diagnostic and channel event carries a
+//!   [`precono::Classification`]: a message carrying the profile path
+//!   (`kaleidl.path`, or the `kaleidl.profile` channel) is `internal`,
+//!   everything else `public`.
 //! * [`ChannelLogger`] emits [`precono::LogEvent`] values on the declared
 //!   channels only and filters them by the channel's declared minimum
 //!   level. A host installs a [`ChannelHandler`] with
 //!   [`set_channel_handler`]; the default [`NullHandler`] discards every
 //!   event, so the library prints nothing on its own.
+//! * [`diagnostics_sarif`] / [`lint_sarif`] project diagnostics to a
+//!   SARIF 2.1.0 document through the SDK's [`precono::to_sarif`].
 //!
 //! Profile loading (`crate::load_profile`) emits a `kaleidl.profile`
 //! event to the installed handler.
 
 use std::sync::{Arc, OnceLock, RwLock};
 
-use precono::{Channel, Diagnostic, Level, LogEvent, Severity};
+use precono::{Applicability, Channel, Classification, Diagnostic, Fix, Level, LogEvent, Severity};
 use serde_json::{json, Map, Value};
 
-use crate::{Error, Finding, LmlError};
+use crate::{Error, Finding, LmlError, Profile};
 
 /// The `source` value the library puts in diagnostics and channels.
 pub const SOURCE: &str = "kaleidl";
 
 /// The declared channel profile-loading telemetry is emitted on.
 pub const PROFILE_CHANNEL: &str = "kaleidl.profile";
+
+/// The classification of a message that names no profile path: its
+/// content is public.
+const PUBLIC_CLASSIFICATION: Classification = Classification::Public;
+
+/// The classification of a profile path: the path is a filesystem
+/// location, so `kaleidl.path` and the `kaleidl.profile` channel that
+/// reports one are `internal`.
+const PATH_CLASSIFICATION: Classification = Classification::Internal;
+
+/// The classification of a message given the attributes it carries: the
+/// most restrictive classification the profile declares for them, or
+/// `floor` when none is more restrictive. Only keys the profile declares
+/// as extensions (`<profile>.<attribute>`) carry a label; any other
+/// attribute leaves the classification at `floor`.
+fn classification_with(
+    attributes: Option<&Map<String, Value>>,
+    floor: Classification,
+) -> Classification {
+    let Some(attributes) = attributes else {
+        return floor;
+    };
+    let extensions = profile()["extensions"]
+        .as_object()
+        .expect("the kaleidl profile declares extensions");
+    attributes
+        .keys()
+        .filter_map(|key| extensions.get(key))
+        .filter_map(|declaration| declaration.get("classification"))
+        .filter_map(Value::as_str)
+        .filter_map(|raw| raw.parse::<Classification>().ok())
+        .fold(floor, Classification::max)
+}
 
 fn code_entry(summary: &str, default_severity: &str) -> Value {
     json!({
@@ -82,11 +123,13 @@ pub fn profile() -> &'static Value {
                         "Profile instance name involved in the diagnostic, e.g. a lint \
                          finding's instance.",
                     "applies_to": ["Diagnostic"],
+                    "classification": PUBLIC_CLASSIFICATION.as_str(),
                 },
                 "kaleidl.path": {
                     "type": "string",
                     "description": "Profile file path involved in the diagnostic or event.",
                     "applies_to": ["Diagnostic", "LogEvent"],
+                    "classification": PATH_CLASSIFICATION.as_str(),
                 },
             },
             "channels": [
@@ -95,6 +138,7 @@ pub fn profile() -> &'static Value {
                     "level": "info",
                     "source": SOURCE,
                     "description": "Profile loading and linting telemetry.",
+                    "classification": PATH_CLASSIFICATION.as_str(),
                 },
             ],
         })
@@ -120,16 +164,22 @@ fn diagnostic(
     severity: Severity,
     message: impl Into<String>,
     metadata: Option<Map<String, Value>>,
+    fix: Option<Fix>,
 ) -> Diagnostic {
+    let classification = classification_with(metadata.as_ref(), PUBLIC_CLASSIFICATION);
     let mut value = json!({
         "schema_version": precono::SCHEMA_VERSION,
         "code": code,
         "severity": severity.as_str(),
         "message": message.into(),
         "source": SOURCE,
+        "classification": classification.as_str(),
     });
     if let Some(metadata) = metadata {
         value["metadata"] = Value::Object(metadata);
+    }
+    if let Some(fix) = fix {
+        value["fix"] = fix.to_value();
     }
     Diagnostic::from_value(&value).expect("a Kaleidl diagnostic satisfies the Precono schema")
 }
@@ -145,7 +195,7 @@ pub fn diagnostic_for(error: &Error) -> Diagnostic {
         Error::SequenceExhausted(_) => "KALEIDL_SEQUENCE_EXHAUSTED",
         Error::Other(_) => "KALEIDL_ERROR",
     };
-    diagnostic(code, Severity::Error, error.to_string(), None)
+    diagnostic(code, Severity::Error, error.to_string(), None, None)
 }
 
 /// The [`precono::Diagnostic`] for an LML loading failure:
@@ -157,7 +207,7 @@ pub fn diagnostic_for_lml(error: &LmlError) -> Diagnostic {
     } else {
         "KALEIDL_PARSE_ERROR"
     };
-    diagnostic(code, Severity::Error, error.to_string(), None)
+    diagnostic(code, Severity::Error, error.to_string(), None, None)
 }
 
 impl Error {
@@ -193,10 +243,42 @@ const LINT_CODES: [(&str, &str); 5] = [
     ),
 ];
 
+/// The machine-applicable fix for a lint finding, when one exists.
+///
+/// An `unreachable_instance` finding deletes the instance: the edit is
+/// anchored on an abstract [`precono::Location`] carrying the instance
+/// name as its `symbol`, and carries no replacement (deletion). Nothing
+/// in the style reaches the instance, so deleting it changes no label.
+/// The other lint findings have no single deterministic edit — a missing
+/// template, an ambiguous labeller id or a shadowed sequence needs a
+/// human choice — and carry no fix.
+fn finding_fix(finding: &Finding) -> Option<Fix> {
+    if finding.code != "unreachable_instance" {
+        return None;
+    }
+    let instance = finding.instance.as_deref()?;
+    let value = json!({
+        "applicability": Applicability::Safe.as_str(),
+        "confidence": 0.9,
+        "rationale": format!(
+            "Instance {instance:?} is not reachable from the label style — no context, \
+             labeller or template references it — so deleting it changes no label."
+        ),
+        "edits": [
+            {
+                "location": { "symbol": instance },
+            },
+        ],
+        "links": ["https://www.precono.org/docs/"],
+    });
+    Some(Fix::from_value(&value).expect("a Kaleidl lint fix satisfies the Precono schema"))
+}
+
 /// The [`precono::Diagnostic`] for a [`lint`](crate::lint) finding: the
 /// finding's check code mapped to its `KALEIDL_*` profile code, the
-/// finding's severity and message, and its instance carried as the
-/// `kaleidl.instance` extension attribute.
+/// finding's severity and message, its instance carried as the
+/// `kaleidl.instance` extension attribute, and a validated
+/// [`precono::Fix`] where a machine-applicable remediation exists.
 pub fn diagnostic_for_finding(finding: &Finding) -> Diagnostic {
     let code = LINT_CODES
         .iter()
@@ -212,7 +294,13 @@ pub fn diagnostic_for_finding(finding: &Finding) -> Diagnostic {
         metadata.insert("kaleidl.instance".to_string(), json!(instance));
         metadata
     });
-    diagnostic(code, severity, finding.message.clone(), metadata)
+    diagnostic(
+        code,
+        severity,
+        finding.message.clone(),
+        metadata,
+        finding_fix(finding),
+    )
 }
 
 impl Finding {
@@ -227,6 +315,18 @@ impl Finding {
 /// [`lint`](crate::lint) run.
 pub fn lint_diagnostics(findings: &[Finding]) -> Vec<Diagnostic> {
     findings.iter().map(Finding::diagnostic).collect()
+}
+
+/// The SARIF 2.1.0 document for `diagnostics`, projected through the
+/// SDK's [`precono::to_sarif`].
+pub fn diagnostics_sarif(diagnostics: &[Diagnostic]) -> Value {
+    precono::to_sarif(&json!({ "diagnostics": diagnostics }))
+}
+
+/// The SARIF 2.1.0 document for every lint finding of `profile`,
+/// projected through the SDK's [`precono::to_sarif`].
+pub fn lint_sarif(profile: &Profile) -> Value {
+    diagnostics_sarif(&lint_diagnostics(&profile.lint()))
 }
 
 /// The host-installed sink for channel telemetry. A handler receives
@@ -358,11 +458,16 @@ impl ChannelLogger {
         if self.handler.is_null() {
             return None;
         }
+        let classification = classification_with(
+            attributes.as_ref(),
+            declared.classification.unwrap_or(PUBLIC_CLASSIFICATION),
+        );
         let mut value = json!({
             "schema_version": precono::SCHEMA_VERSION,
             "timestamp": utc_timestamp(),
             "channel": channel,
             "level": level.as_str(),
+            "classification": classification.as_str(),
         });
         if let Some(message) = message {
             value["message"] = Value::String(message.to_string());

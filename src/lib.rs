@@ -22,8 +22,8 @@ pub mod lml;
 
 pub use diagnostics::{
     channel_handler, clear_channel_handler, diagnostic_for, diagnostic_for_finding,
-    diagnostic_for_lml, lint_diagnostics, log, set_channel_handler, ChannelHandler, ChannelLogger,
-    NullHandler,
+    diagnostic_for_lml, diagnostics_sarif, lint_diagnostics, lint_sarif, log, set_channel_handler,
+    ChannelHandler, ChannelLogger, NullHandler,
 };
 pub use diagnostics::{channels as precono_channels, profile as precono_profile};
 pub use lint::{lint, Finding};
