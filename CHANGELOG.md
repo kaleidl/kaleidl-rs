@@ -33,6 +33,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   provenance in document order) and `relabel` (the incremental-relabel
   check through `Session::relabel`), plus `version` and `help`.
 
+### Changed
+
+- The wasm core (`wasm/Cargo.toml`, kaleidl/kaleidl-rs#128) declares a
+  size-optimized release profile — `opt-level = "z"`, `lto = true`,
+  `codegen-units = 1`, `panic = "abort"`, `strip = true` — so the plain
+  `cargo build --release --target wasm32-unknown-unknown` produces the
+  optimized artifact; the `kaleidl-wasm` crate version is 0.1.27.
+
 ## [0.1.27] - 2026-12-30
 
 ### Added
