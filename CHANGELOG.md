@@ -29,6 +29,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   cross-references and label manifest tranche); CI pins `TESTSUITE_REF`
   v0.1.10.
 
+### Fixed
+
+- Build against Precono 0.1.2: `precono::Diagnostic` and
+  `precono::LogEvent` gained optional `classification`/`fix` fields, so
+  diagnostics and channel events are now constructed through the SDK's
+  validated `from_value` constructors rather than struct literals — the
+  crate builds against the same `precono = "0.1"` range whether the
+  lockfile resolves 0.1.1 or 0.1.2.
+
 ## [0.1.26] - 2026-12-28
 
 ### Added
