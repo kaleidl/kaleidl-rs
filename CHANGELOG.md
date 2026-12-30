@@ -21,6 +21,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `lint_sarif(&Profile)` project diagnostics through `precono::to_sarif`
   to SARIF 2.1.0, and the `lint` bin gains `--sarif` (or
   `--format sarif`).
+- The unified `kaleidl` CLI (kaleidl/kaleidl-rs#130): `src/bin/kaleidl.rs`
+  dispatches the user-facing subcommands over the core's public APIs,
+  mirroring kaleidl-ruby's `kaleidl` command — `label` (JSON, text, or
+  the full provenance manifest; `--catalog` host label catalogs and
+  `--compiled` cached profiles), `verify` (the labels a document
+  carries on its elements or in a `--labels` map, checked against the
+  profile with drift reported as text or JSON), `compile` (profile
+  source to the cache form), `to-lml` (the canonical LML realization),
+  `validate`, `lint` (`--format text|json`), `manifest` (every label's
+  provenance in document order) and `relabel` (the incremental-relabel
+  check through `Session::relabel`), plus `version` and `help`.
 
 ## [0.1.27] - 2026-12-30
 
