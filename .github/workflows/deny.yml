@@ -1,0 +1,31 @@
+name: cargo-deny
+
+# Supply-chain gate (kaleidl/kaleidl-rs#129): the dependency graph is
+# checked against the RustSec advisory database and the licence, ban
+# and source policies in deny.toml.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "30 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny@0.20.2
+      - name: Check advisories, licences, bans and sources
+        run: cargo deny check
