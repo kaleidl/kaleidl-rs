@@ -22,12 +22,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   host-installed `ChannelHandler` (`set_channel_handler`); the default
   `NullHandler` discards everything, and `load_profile` emits a
   `kaleidl.profile` event to the installed handler.
+- `examples/flatten.rs`: `cargo run --example flatten -- <profile.lml>`
+  loads a profile (its LML imports resolved) and prints its canonical
+  flattened LML — the composition output for an LML module.
 
 ### Changed
 
 - Vectors at kaleidl-testsuite v0.1.10 (the LML modules, collection
   cross-references and label manifest tranche); CI pins `TESTSUITE_REF`
   v0.1.10.
+
+### Fixed
+
+- Build against Precono 0.1.2: `precono::Diagnostic` and
+  `precono::LogEvent` gained optional `classification`/`fix` fields, so
+  diagnostics and channel events are now constructed through the SDK's
+  validated `from_value` constructors rather than struct literals — the
+  crate builds against the same `precono = "0.1"` range whether the
+  lockfile resolves 0.1.1 or 0.1.2.
 
 ## [0.1.26] - 2026-12-28
 
