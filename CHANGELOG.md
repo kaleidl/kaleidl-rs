@@ -22,6 +22,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   host-installed `ChannelHandler` (`set_channel_handler`); the default
   `NullHandler` discards everything, and `load_profile` emits a
   `kaleidl.profile` event to the installed handler.
+- `examples/flatten.rs`: `cargo run --example flatten -- <profile.lml>`
+  loads a profile (its LML imports resolved) and prints its canonical
+  flattened LML — the composition output for an LML module.
 
 ### Changed
 
