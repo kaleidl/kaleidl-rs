@@ -83,7 +83,7 @@ jobs:
       # The npm package: wasm-bindgen-cli must match the wasm-bindgen
       # crate version the lock resolved (the build above wrote the lock).
       - name: Cache wasm-bindgen-cli
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cargo/bin/wasm-bindgen
           key: wasm-bindgen-cli-${ hashFiles('wasm/Cargo.lock') }
