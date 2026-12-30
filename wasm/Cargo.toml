@@ -1,6 +1,6 @@
 [package]
 name = "kaleidl-wasm"
-version = "0.1.25"
+version = "0.1.27"
 edition = "2021"
 license = "MIT"
 description = "WebAssembly bindings for the kaleidl (MN 112) labeling engine"
@@ -16,3 +16,14 @@ kaleidl = { path = ".." }
 rhoella = "0.3.63"
 wasm-bindgen = "0.2"
 serde_json = { version = "1", features = ["preserve_order"] }
+
+# Size-optimized release build for the wasm core
+# (kaleidl/kaleidl-rs#128): a plain
+# `cargo build --release --target wasm32-unknown-unknown`
+# produces the small artifact.
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
