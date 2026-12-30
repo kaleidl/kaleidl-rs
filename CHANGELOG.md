@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.1.27] - 2026-12-30
+
 ### Added
 
 - Precono diagnostics and channels (kaleidl/kaleidl-rs#121): the core
