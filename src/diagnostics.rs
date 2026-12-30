@@ -17,7 +17,6 @@
 //! Profile loading (`crate::load_profile`) emits a `kaleidl.profile`
 //! event to the installed handler.
 
-use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock, RwLock};
 
 use precono::{Channel, Diagnostic, Level, LogEvent, Severity};
@@ -122,23 +121,17 @@ fn diagnostic(
     message: impl Into<String>,
     metadata: Option<Map<String, Value>>,
 ) -> Diagnostic {
-    Diagnostic {
-        schema_version: precono::SCHEMA_VERSION.to_string(),
-        code: code.to_string(),
-        severity,
-        message: message.into(),
-        source: SOURCE.to_string(),
-        status: None,
-        location: None,
-        notes: None,
-        related: None,
-        correlation_id: None,
-        metadata,
-        jsonld_context: None,
-        jsonld_type: None,
-        jsonld_id: None,
-        unmapped: BTreeMap::new(),
+    let mut value = json!({
+        "schema_version": precono::SCHEMA_VERSION,
+        "code": code,
+        "severity": severity.as_str(),
+        "message": message.into(),
+        "source": SOURCE,
+    });
+    if let Some(metadata) = metadata {
+        value["metadata"] = Value::Object(metadata);
     }
+    Diagnostic::from_value(&value).expect("a Kaleidl diagnostic satisfies the Precono schema")
 }
 
 /// The [`precono::Diagnostic`] for a core failure: the code by error
@@ -365,19 +358,20 @@ impl ChannelLogger {
         if self.handler.is_null() {
             return None;
         }
-        let event = LogEvent {
-            schema_version: precono::SCHEMA_VERSION.to_string(),
-            timestamp: utc_timestamp(),
-            channel: channel.to_string(),
-            level,
-            message: message.map(str::to_string),
-            attributes,
-            correlation_id: None,
-            jsonld_context: None,
-            jsonld_type: None,
-            jsonld_id: None,
-            unmapped: BTreeMap::new(),
-        };
+        let mut value = json!({
+            "schema_version": precono::SCHEMA_VERSION,
+            "timestamp": utc_timestamp(),
+            "channel": channel,
+            "level": level.as_str(),
+        });
+        if let Some(message) = message {
+            value["message"] = Value::String(message.to_string());
+        }
+        if let Some(attributes) = attributes {
+            value["attributes"] = Value::Object(attributes);
+        }
+        let event = LogEvent::from_value(&value)
+            .expect("a Kaleidl channel event satisfies the Precono schema");
         self.handler.handle(&event);
         Some(event)
     }
