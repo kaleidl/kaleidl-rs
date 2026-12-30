@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use kaleidl::{
     lint, load_lml, load_profile, load_yaml, ChannelHandler, ChannelLogger, Error, LmlError,
 };
-use precono::{Level, LogEvent, Registry, Severity};
+use precono::{Applicability, Classification, Level, LogEvent, Registry, Severity};
 use serde_json::Value;
 
 /// Serializes the tests that install or clear the process-wide channel
@@ -109,6 +109,27 @@ fn the_profile_fragment_validates_against_the_precono_schema() {
         .expect("the profile declares kaleidl.profile");
     assert_eq!(channel.level, Level::Info);
     assert_eq!(channel.source, "kaleidl");
+}
+
+#[test]
+fn the_profile_fragment_declares_classifications() {
+    let profile = kaleidl::precono_profile();
+    let errors = precono::validate_profile(profile);
+    assert!(errors.is_empty(), "profile validation: {errors:?}");
+    assert_eq!(
+        profile["extensions"]["kaleidl.instance"]["classification"],
+        "public"
+    );
+    assert_eq!(
+        profile["extensions"]["kaleidl.path"]["classification"],
+        "internal"
+    );
+    let channels = kaleidl::precono_channels();
+    let channel = channels
+        .iter()
+        .find(|candidate| candidate.name == "kaleidl.profile")
+        .expect("the profile declares kaleidl.profile");
+    assert_eq!(channel.classification, Some(Classification::Internal));
 }
 
 fn sample_errors() -> Vec<(Error, &'static str)> {
@@ -245,6 +266,243 @@ fn lint_findings_map_to_their_declared_codes() {
 }
 
 #[test]
+fn diagnostics_and_events_carry_consistent_classification() {
+    // Failures carry no profile path: public.
+    for (error, _) in sample_errors() {
+        let diagnostic = kaleidl::diagnostic_for(&error);
+        assert_eq!(
+            diagnostic.classification,
+            Some(Classification::Public),
+            "{diagnostic:?}"
+        );
+        assert_valid_diagnostic(&diagnostic);
+    }
+    // Lint findings carry only kaleidl.instance (public).
+    let profile = load_yaml(SMELLY).expect("profile");
+    let diagnostics = kaleidl::lint_diagnostics(&lint(&profile));
+    assert!(!diagnostics.is_empty());
+    for diagnostic in &diagnostics {
+        assert_eq!(diagnostic.classification, Some(Classification::Public));
+        assert_valid_diagnostic(diagnostic);
+    }
+
+    // Channel events carry the declared channel classification: the
+    // profile path is internal.
+    let recording = Arc::new(RecordingHandler::default());
+    let logger = ChannelLogger::with_handler(recording.clone());
+    let event = logger
+        .log(
+            "kaleidl.profile",
+            Level::Info,
+            Some("Loaded profile"),
+            Some(
+                [("path".to_string(), Value::String("p.lml".to_string()))]
+                    .into_iter()
+                    .collect(),
+            ),
+        )
+        .expect("a declared channel event");
+    assert_eq!(event.classification, Some(Classification::Internal));
+    let structural = logger
+        .log(
+            "kaleidl.profile",
+            Level::Warn,
+            Some("profile path"),
+            Some(
+                [(
+                    "kaleidl.path".to_string(),
+                    Value::String("p.lml".to_string()),
+                )]
+                .into_iter()
+                .collect(),
+            ),
+        )
+        .expect("a declared channel event");
+    assert_eq!(structural.classification, Some(Classification::Internal));
+
+    let registry = Registry::new([kaleidl::precono_profile().clone()]);
+    for event in [&event, &structural] {
+        let value = event.to_value();
+        let errors = precono::validate("log_event", &value);
+        assert!(errors.is_empty(), "log event schema: {errors:?}");
+        let errors = registry.validate("log_event", &value);
+        assert!(errors.is_empty(), "log event registry: {errors:?}");
+    }
+}
+
+#[test]
+fn unreachable_instance_findings_carry_a_safe_delete_fix() {
+    let profile = load_yaml(SMELLY).expect("profile");
+    let findings = lint(&profile);
+    let mut unreachable_instances: Vec<String> = Vec::new();
+    for finding in &findings {
+        let diagnostic = finding.diagnostic();
+        assert_valid_diagnostic(&diagnostic);
+        if finding.code == "unreachable_instance" {
+            let instance = finding.instance.clone().expect("names its instance");
+            unreachable_instances.push(instance.clone());
+            let fix = diagnostic
+                .fix
+                .as_ref()
+                .unwrap_or_else(|| panic!("{instance} carries a fix: {diagnostic:?}"));
+            assert_eq!(fix.applicability, Applicability::Safe);
+            let confidence = fix
+                .confidence
+                .as_ref()
+                .and_then(serde_json::Number::as_f64)
+                .expect("a confidence in [0, 1]");
+            assert!((0.0..=1.0).contains(&confidence), "{confidence}");
+            assert!(
+                fix.rationale
+                    .as_deref()
+                    .is_some_and(|rationale| !rationale.is_empty()),
+                "{fix:?}"
+            );
+            assert_eq!(fix.edits.len(), 1, "{fix:?}");
+            let edit = &fix.edits[0];
+            assert_eq!(edit.location.symbol.as_deref(), Some(instance.as_str()));
+            assert_eq!(edit.replacement, None, "the edit deletes the instance");
+            assert!(
+                fix.links
+                    .as_ref()
+                    .is_some_and(|links| links.iter().any(|link| link.contains("://"))),
+                "{fix:?}"
+            );
+            // The fix round-trips through the SDK's validated constructor.
+            let value = diagnostic.to_value();
+            let parsed = precono::Fix::from_value(&value["fix"]).expect("fix validates");
+            assert_eq!(parsed, *fix);
+        } else {
+            assert!(
+                diagnostic.fix.is_none(),
+                "{} has no machine-applicable fix",
+                finding.code
+            );
+        }
+    }
+    assert_eq!(
+        unreachable_instances,
+        ["EmptyContext", "dead_labeller", "other_labeller"]
+    );
+}
+
+#[test]
+fn lint_sarif_projects_the_sdk_sarif_document() {
+    let profile = load_yaml(SMELLY).expect("profile");
+    let findings = lint(&profile);
+    let diagnostics = kaleidl::lint_diagnostics(&findings);
+    let sarif = kaleidl::lint_sarif(&profile);
+    assert_eq!(kaleidl::diagnostics_sarif(&diagnostics), sarif);
+    let payload = serde_json::json!({
+        "diagnostics": diagnostics.iter().map(precono::Diagnostic::to_value).collect::<Vec<_>>(),
+    });
+    assert_eq!(sarif, precono::to_sarif(&payload));
+
+    assert_eq!(sarif["version"], "2.1.0");
+    assert!(sarif["$schema"]
+        .as_str()
+        .is_some_and(|schema| schema.contains("sarif")));
+    let run = &sarif["runs"][0];
+    assert_eq!(run["tool"]["driver"]["name"], "precono");
+    let rule_ids: Vec<&str> = run["tool"]["driver"]["rules"]
+        .as_array()
+        .expect("rules")
+        .iter()
+        .filter_map(|rule| rule["id"].as_str())
+        .collect();
+    for expected in [
+        "KALEIDL_UNREACHABLE_INSTANCE",
+        "KALEIDL_CONTEXT_WITHOUT_LABELLER",
+        "KALEIDL_LABELLER_WITHOUT_TEMPLATE",
+        "KALEIDL_DUPLICATE_LABELLER_ID",
+        "KALEIDL_SEQUENCE_SHADOWS_BUILTIN",
+    ] {
+        assert!(rule_ids.contains(&expected), "{expected} in {rule_ids:?}");
+    }
+    let results = run["results"].as_array().expect("results");
+    assert_eq!(results.len(), findings.len());
+    assert!(!results.is_empty(), "the smelly profile has findings");
+    for (result, diagnostic) in results.iter().zip(&diagnostics) {
+        assert_eq!(result["ruleId"], diagnostic.code.as_str());
+        assert_eq!(result["message"]["text"], diagnostic.message.as_str());
+        let expected_level = match diagnostic.severity {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+            Severity::Info | Severity::Hint => "note",
+        };
+        assert_eq!(result["level"], expected_level, "{result}");
+        assert!(
+            result["partialFingerprints"]["precono/v1"].is_string(),
+            "{result}"
+        );
+    }
+    assert!(results
+        .iter()
+        .any(|result| result["ruleId"] == "KALEIDL_UNREACHABLE_INSTANCE"));
+
+    // A clean profile projects to a SARIF document with no results.
+    let clean = load_yaml(CLEAN).expect("clean profile");
+    let clean_sarif = kaleidl::lint_sarif(&clean);
+    assert_eq!(clean_sarif["version"], "2.1.0");
+    assert!(clean_sarif["runs"][0]["results"]
+        .as_array()
+        .expect("results")
+        .is_empty());
+}
+
+const CLEAN: &str = r#"
+schema: mn112/1
+instances:
+- name: Style
+  type: LabelStyle
+  properties:
+    name: "Clean style"
+    contexts: [ref: DocContext]
+    labellers: ["id:clause_labeller"]
+- name: DocContext
+  type: LabelContext
+  properties: { name: doc }
+- name: clause_labeller
+  type: Labeller
+  properties:
+    id: clause_labeller
+    context: {ref: DocContext}
+    type: clause
+    sequence: {ref: DecimalNumericSequence}
+    template: [ref: ClauseTemplate]
+- name: ClauseTemplate
+  type: LabelTemplate
+  properties: { pattern: "%n" }
+"#;
+
+#[test]
+fn the_lint_bin_projects_sarif_for_a_smelly_profile() {
+    let path =
+        std::env::temp_dir().join(format!("kaleidl-lint-smelly-{}.yaml", std::process::id()));
+    std::fs::write(&path, SMELLY).expect("write the smelly profile");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_lint"))
+        .arg("--sarif")
+        .arg(&path)
+        .output()
+        .expect("run lint --sarif");
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "the smelly profile has an error finding: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let sarif: Value = serde_json::from_slice(&output.stdout).expect("lint --sarif prints JSON");
+    assert_eq!(sarif["version"], "2.1.0");
+    assert_eq!(sarif["runs"][0]["tool"]["driver"]["name"], "precono");
+    let results = sarif["runs"][0]["results"].as_array().expect("results");
+    assert!(!results.is_empty());
+    assert!(results
+        .iter()
+        .any(|result| result["ruleId"] == "KALEIDL_UNREACHABLE_INSTANCE"));
+}
+
+#[test]
 fn the_channel_logger_filters_by_declaration_and_declared_level() {
     let recording = Arc::new(RecordingHandler::default());
     let logger = ChannelLogger::with_handler(recording.clone());
@@ -264,6 +522,7 @@ fn the_channel_logger_filters_by_declaration_and_declared_level() {
     assert_eq!(emitted.channel, "kaleidl.profile");
     assert_eq!(emitted.level, Level::Info);
     assert_eq!(emitted.message.as_deref(), Some("loaded"));
+    assert_eq!(emitted.classification, Some(Classification::Internal));
     assert_eq!(
         emitted
             .attributes
@@ -331,6 +590,7 @@ fn profile_loading_emits_on_the_declared_channel_to_the_installed_handler() {
     assert_eq!(event.channel, "kaleidl.profile");
     assert_eq!(event.level, Level::Info);
     assert_eq!(event.message.as_deref(), Some("Loaded profile"));
+    assert_eq!(event.classification, Some(Classification::Internal));
     assert_eq!(
         event
             .attributes

@@ -5,6 +5,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Precono 0.1.2 classification, lint fixes and SARIF projection
+  (kaleidl/kaleidl-rs#127): the `kaleidl` profile fragment declares
+  `classification` on the `kaleidl.profile` channel (`internal`) and the
+  `kaleidl.path` (`internal`) / `kaleidl.instance` (`public`)
+  extensions; every `Diagnostic` and `LogEvent` carries a classification
+  derived from those declarations (a message carrying the profile path
+  is `internal`, everything else `public`). `Finding::diagnostic()`
+  attaches a validated `precono::Fix` where a machine-applicable remedy
+  exists: an `unreachable_instance` finding proposes a safe deletion of
+  the instance, anchored on an abstract `Location` `symbol` with no
+  replacement. `diagnostics_sarif(&[Diagnostic])` and
+  `lint_sarif(&Profile)` project diagnostics through `precono::to_sarif`
+  to SARIF 2.1.0, and the `lint` bin gains `--sarif` (or
+  `--format sarif`).
+
 ## [0.1.27] - 2026-12-30
 
 ### Added
