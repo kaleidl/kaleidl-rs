@@ -1,0 +1,40 @@
+# cargo-deny configuration (kaleidl/kaleidl-rs#129).
+#
+# `cargo deny check` gates the dependency graph on advisories, licences,
+# bans and sources. Run it locally with `cargo deny check`.
+
+[advisories]
+# `all` reports unmaintained crates anywhere in the graph, not only
+# direct dependencies.
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+ignore = [
+    # unsafe-libyaml is unmaintained (its repository was archived);
+    # it is reached through serde_yaml_ng 0.10, which has no release
+    # without it.
+    { id = "RUSTSEC-2024-0449", reason = "unsafe-libyaml reached via serde_yaml_ng 0.10; no fixed release exists" },
+]
+
+[licenses]
+# Permissive licences only; copyleft identifiers are deliberately
+# absent (r-efi is MIT OR Apache-2.0 OR LGPL-2.1-or-later, so the
+# permissive alternatives satisfy the check).
+allow = [
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSL-1.0",
+    "MIT",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

@@ -1,0 +1,35 @@
+name: sbom
+
+# CycloneDX SBOM for the crate (kaleidl/kaleidl-rs#129): generated for
+# every published release and version tag, and on demand; uploaded as a
+# workflow artifact.
+on:
+  release:
+    types: [published]
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sbom-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  sbom:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-cyclonedx@0.5.10
+      - name: Generate the CycloneDX SBOM
+        run: cargo cyclonedx --format json --spec-version 1.5
+      - name: Upload the SBOM artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: sbom-cyclonedx
+          path: kaleidl.cdx.json
