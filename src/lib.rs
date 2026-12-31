@@ -2755,6 +2755,7 @@ impl Engine {
         let has_markers = self.plan.iter().any(|entry| {
             entry.local.as_deref().is_some_and(has_target_marker)
                 || entry.global.as_deref().is_some_and(has_target_marker)
+                || entry.anchor_base.as_deref().is_some_and(has_target_marker)
         });
         if !has_markers {
             return Ok(());

@@ -68,6 +68,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - C ABI: the `label` op's `anchors` member carries the anchor records
     and the manifest records carry `anchor` (kaleidl/kaleidl-rs#138).
 
+### Fixed
+
+- Anchors whose pattern is the only place a `%target*` placeholder
+  appears are now resolved: `Engine::resolve_targets`'s early-return
+  marker check tested only the rendered local and global templates, so a
+  profile whose label templates carry no target marker skipped target
+  resolution and left the raw marker in `Label.anchor` (and a dangling
+  target did not error). The check now includes the rendered anchor
+  base, matching `resolve_targets_report` and the TypeScript and
+  pure-Ruby ports; covered by `tests/anchors.rs`.
+
 ## [0.1.28] - 2026-12-30
 
 ### Added

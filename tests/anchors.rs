@@ -615,6 +615,69 @@ instances:
     assert_eq!(labels["r1"].anchor.as_deref(), Some("self-Clause 1"));
 }
 
+const ANCHOR_ONLY_TARGET_YAML: &str = r#"
+schema: mn112/1
+instances:
+- name: DocContext
+  type: LabelContext
+  properties: { name: document }
+- name: ClauseLabeller
+  type: Labeller
+  properties:
+    id: clause_labeller
+    context: {ref: DocContext}
+    type: clause
+    sequence: {ref: DecimalNumericSequence}
+    template: [ref: ClauseTemplate]
+- name: RefLabeller
+  type: Labeller
+  properties:
+    id: ref_labeller
+    context: {ref: DocContext}
+    type: ref
+    template: [ref: RefTemplate]
+    anchor: "ref-%target_h"
+- name: ClauseTemplate
+  type: LabelTemplate
+  properties: { pattern: "Clause %n" }
+- name: RefTemplate
+  type: LabelTemplate
+  properties: { pattern: "Ref" }
+"#;
+
+#[test]
+fn an_anchor_only_target_marker_is_resolved() {
+    // The templates carry no `%target` marker: only the anchor does, so
+    // the render pass must still resolve the target before rendering the
+    // anchor.
+    let profile = load_yaml(ANCHOR_ONLY_TARGET_YAML).expect("profile loads");
+    let mut root = element("document", "doc", Some("DocContext"));
+    root.add_child(element("clause", "c1", None));
+    let mut r1 = element("ref", "r1", None);
+    r1.target = Some("c1".to_string());
+    root.add_child(r1);
+    let mut engine = Engine::new(profile, HashMap::new()).expect("engine");
+    engine.label(&root).expect("label");
+    let labels = engine.result().labels_by_element_id();
+    assert_eq!(labels["r1"].value, "Ref");
+    assert_eq!(labels["r1"].anchor.as_deref(), Some("ref-1"));
+}
+
+#[test]
+fn an_anchor_only_target_marker_with_a_dangling_target_errors() {
+    let profile = load_yaml(ANCHOR_ONLY_TARGET_YAML).expect("profile loads");
+    let mut root = element("document", "doc", Some("DocContext"));
+    let mut r1 = element("ref", "r1", None);
+    r1.target = Some("missing".to_string());
+    root.add_child(r1);
+    let mut engine = Engine::new(profile, HashMap::new()).expect("engine");
+    match engine.label(&root) {
+        Err(kaleidl::Error::Resolution(_)) => {}
+        Err(other) => panic!("expected a resolution error, got {other:?}"),
+        Ok(_) => panic!("a dangling target must fail"),
+    }
+}
+
 fn parse_element(value: &serde_json::Value) -> Element {
     Element {
         etype: value["type"].as_str().unwrap_or("").to_string(),
