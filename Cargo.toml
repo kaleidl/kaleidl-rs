@@ -1,6 +1,6 @@
 [package]
 name = "kaleidl"
-version = "0.1.31"
+version = "0.1.32"
 edition = "2021"
 license = "MIT"
 description = "Declarative document labeling and numbering engine (MN 112 / LADL): clauses, annexes, figures, tables, notes, cross-references — deterministic across Ruby, Python, Rust and TypeScript"
