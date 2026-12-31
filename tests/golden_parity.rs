@@ -83,6 +83,12 @@ const REGISTERED: &[(&str, &str, &str, Option<&str>)] = &[
         None,
     ),
     (
+        "clause-prefixed-tree-labels.json",
+        "iso_iec_clause_prefixed_label_style.lml",
+        "clause-prefixed-tree.json",
+        None,
+    ),
+    (
         "vocab-tree-labels.json",
         "vocab-label-style.lml",
         "vocab-tree.json",

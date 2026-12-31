@@ -3,6 +3,14 @@
 All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+
+- Vectors at kaleidl-testsuite v0.1.14 (the ISO/IEC clause-prefixed
+  numbering profile, the JSON-LD label manifest and render-error
+  vectors); CI pins `TESTSUITE_REF` v0.1.14.
+
 ## [0.1.31] - 2026-12-31
 
 ### Added
