@@ -1,0 +1,47 @@
+name: coverage
+
+# Line coverage of the Rust test suite with cargo-llvm-cov
+# (kaleidl/kaleidl-rs#137): the summary is written to the job summary
+# and the LCOV report is uploaded as an artifact. Only CI-installed
+# tools are used — nothing is added to Cargo.toml.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  llvm-cov:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check out the rhoella-cldr data package (the CLDR plural tables)
+        uses: actions/checkout@v7
+        with:
+          repository: rhoella/rhoella-cldr
+          path: rhoella-cldr
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+      - name: Run the test suite under llvm-cov and publish the summary
+        run: cargo llvm-cov --summary-only | tee -a "$GITHUB_STEP_SUMMARY"
+        env:
+          RHOELLA_CLDR_DATA: ${{ github.workspace }}/rhoella-cldr/data
+      - name: Write the LCOV report from the same run
+        run: cargo llvm-cov report --lcov --output-path lcov.info
+      - name: Upload the LCOV report
+        uses: actions/upload-artifact@v7
+        with:
+          name: lcov
+          path: lcov.info

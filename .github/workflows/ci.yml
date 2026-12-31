@@ -44,6 +44,8 @@ jobs:
           path: kaleidl-testsuite
       - name: Verify the vendored vectors match the testsuite
         run: diff -r vectors kaleidl-testsuite/vectors
+      - name: Check that CITATION.cff parses as YAML
+        run: ruby -ryaml -e 'YAML.load_file("CITATION.cff"); puts "CITATION.cff is valid YAML"'
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
