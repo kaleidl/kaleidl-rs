@@ -3,13 +3,17 @@
 All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.1.32] - 2027-01-01
+
+### Added
+
+- Repository guide `AGENTS.md` (kaleidl/kaleidl-rs#165).
 
 ### Changed
 
-- Vectors at kaleidl-testsuite v0.1.14 (the ISO/IEC clause-prefixed
-  numbering profile, the JSON-LD label manifest and render-error
-  vectors); CI pins `TESTSUITE_REF` v0.1.14.
+- Vectors at kaleidl-testsuite v0.1.15; CI pins `TESTSUITE_REF` v0.1.15
+  (the vector content is unchanged from v0.1.14; the snapshot adds the
+  JSON-LD conformance-kit mode and the canonical schema `$id` catalogue).
 
 ## [0.1.31] - 2026-12-31
 
