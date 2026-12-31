@@ -3,6 +3,25 @@
 All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.31] - 2026-12-31
+
+### Added
+
+- JSON-LD label manifest export (kaleidl/kaleidl-rs#161): the core gains
+  `Result::manifest_jsonld()` and `Result::manifest_jsonld_json()`,
+  projecting the label manifest into the `kaleidl-label-manifest-jsonld/1`
+  envelope (`@context`, `@type: LabelManifest`, `schema`, and `labels` of
+  `ElementLabel` entries) with the format's fixed key order and the
+  manifest's ordering and id rules (elements without an id are omitted; a
+  repeated id keeps its first position and takes the last label; an empty
+  manifest still emits `"labels": []`). The CLI gains
+  `kaleidl manifest --format json|jsonld` and `kaleidl label --format jsonld`;
+  the wasm crate exports `manifest_jsonld`,
+  `manifest_jsonld_compiled` and `Session::manifest_jsonld()`. README and
+  wasm README document the envelope, the Cargo.toml description and
+  keywords are refreshed, and `tests/manifest_jsonld.rs` and `tests/cli.rs`
+  cover the core, CLI and wasm surfaces.
+
 ## [0.1.30] - 2026-12-31
 
 ### Added
