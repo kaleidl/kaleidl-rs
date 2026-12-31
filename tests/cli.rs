@@ -30,6 +30,38 @@ fn expected(name: &str) -> Value {
     serde_json::from_str(&source).expect("expected JSON parses")
 }
 
+/// The JSON-LD envelope the format derives from a manifest map
+/// (kaleidl/kaleidl-rs#161), built independently of the binary.
+fn expected_jsonld(manifest: &Value) -> Value {
+    let labels: Vec<Value> = manifest
+        .as_object()
+        .expect("manifest object")
+        .iter()
+        .map(|(id, record)| {
+            json!({
+                "@type": "ElementLabel",
+                "element": id,
+                "assignment": record["assignment"],
+                "reference": record["reference"],
+                "hierarchical": record["hierarchical"],
+                "sequence_value": record["sequence_value"],
+                "position": record["position"],
+                "labeller_id": record["labeller_id"],
+                "anchor": record["anchor"],
+            })
+        })
+        .collect();
+    json!({
+        "@context": {
+            "@vocab": "https://www.kaleidl.org/ns#",
+            "labels": { "@container": "@list" }
+        },
+        "@type": "LabelManifest",
+        "schema": "kaleidl-label-manifest-jsonld/1",
+        "labels": labels,
+    })
+}
+
 fn run(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_kaleidl"))
         .args(args)
@@ -698,6 +730,212 @@ fn manifest_and_label_manifest_include_the_anchor() {
             "c1": {"assignment": "1", "reference": "Clause 1"},
             "c2": {"assignment": "2", "reference": "Clause 2"},
         })
+    );
+}
+
+// ---------------------------------------------------------------------------
+// JSON-LD label manifest (kaleidl/kaleidl-rs#161).
+
+#[test]
+fn manifest_format_jsonld_prints_the_jsonld_label_manifest() {
+    let output = run(&["manifest", &profile(), &document(), "--format", "jsonld"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.ends_with('\n'), "{text:?}");
+    assert!(!text.ends_with("\n\n"), "exactly one trailing newline");
+
+    let got: Value = serde_json::from_str(&text).expect("JSON-LD JSON");
+    let want = expected_jsonld(&expected("golden-tree-manifest.json"));
+    assert_eq!(
+        serde_json::to_string(&got).unwrap(),
+        serde_json::to_string(&want).unwrap()
+    );
+    assert_eq!(
+        text,
+        format!("{}\n", serde_json::to_string_pretty(&want).unwrap())
+    );
+    let keys: Vec<&str> = got
+        .as_object()
+        .expect("JSON-LD object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(keys, ["@context", "@type", "schema", "labels"]);
+    assert_eq!(got["@type"], "LabelManifest");
+    assert_eq!(got["schema"], "kaleidl-label-manifest-jsonld/1");
+    assert_eq!(
+        got["@context"],
+        json!({
+            "@vocab": "https://www.kaleidl.org/ns#",
+            "labels": { "@container": "@list" }
+        })
+    );
+    let first = &got["labels"][0];
+    let entry_keys: Vec<&str> = first
+        .as_object()
+        .expect("entry object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        entry_keys,
+        [
+            "@type",
+            "element",
+            "assignment",
+            "reference",
+            "hierarchical",
+            "sequence_value",
+            "position",
+            "labeller_id",
+            "anchor"
+        ]
+    );
+    assert_eq!(
+        first,
+        &json!({
+            "@type": "ElementLabel",
+            "element": "scope",
+            "assignment": "1",
+            "reference": "Clause 1",
+            "hierarchical": "1",
+            "sequence_value": "1",
+            "position": 1,
+            "labeller_id": "clause_labeller",
+            "anchor": null,
+        })
+    );
+
+    // `label --format jsonld` prints the same JSON-LD manifest.
+    let formatted = run(&["label", &profile(), &document(), "--format", "jsonld"]);
+    assert!(formatted.status.success(), "{}", stderr(&formatted));
+    assert_eq!(text, stdout(&formatted));
+
+    // The default `manifest` output keeps its JSON map shape.
+    let plain = run(&["manifest", &profile(), &document()]);
+    assert!(plain.status.success(), "{}", stderr(&plain));
+    assert_eq!(
+        serde_json::from_str::<Value>(&stdout(&plain)).unwrap(),
+        expected("golden-tree-manifest.json")
+    );
+}
+
+#[test]
+fn manifest_format_jsonld_reads_a_compiled_profile() {
+    let dir = scratch_dir("manifest-jsonld-compiled");
+    let output = run(&["compile", &profile_lml()]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let compiled = write(&dir, "iso.kaleidl.json", &stdout(&output));
+
+    let compiled_out = run(&[
+        "manifest",
+        "--compiled",
+        "--format",
+        "jsonld",
+        &compiled,
+        &document(),
+    ]);
+    assert!(compiled_out.status.success(), "{}", stderr(&compiled_out));
+    let direct = run(&["manifest", &profile(), &document(), "--format", "jsonld"]);
+    assert!(direct.status.success(), "{}", stderr(&direct));
+    assert_eq!(stdout(&compiled_out), stdout(&direct));
+}
+
+#[test]
+fn manifest_and_label_jsonld_format_carry_the_anchor() {
+    let dir = scratch_dir("manifest-jsonld-anchor");
+    let profile = write(&dir, "anchor.yaml", ANCHOR_PROFILE);
+    let document = write(
+        &dir,
+        "document.json",
+        r#"{"root":{"type":"document","id":"doc","context":"DocContext",
+           "children":[{"type":"clause","id":"c1"},{"type":"clause","id":"c2"}]}}"#,
+    );
+    let output = run(&["manifest", &profile, &document, "--format", "jsonld"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let got: Value = serde_json::from_str(&stdout(&output)).expect("JSON-LD JSON");
+    let labels = got["labels"].as_array().expect("labels array");
+    assert_eq!(labels.len(), 2);
+    assert_eq!(labels[0]["element"], "c1");
+    assert_eq!(labels[0]["assignment"], "1");
+    assert_eq!(labels[0]["reference"], "Clause 1");
+    assert_eq!(labels[0]["anchor"], "clause-1");
+    assert_eq!(labels[1]["element"], "c2");
+    assert_eq!(labels[1]["assignment"], "2");
+    assert_eq!(labels[1]["reference"], "Clause 2");
+    assert_eq!(labels[1]["anchor"], "clause-2");
+
+    let formatted = run(&["label", &profile, &document, "--format", "jsonld"]);
+    assert!(formatted.status.success(), "{}", stderr(&formatted));
+    assert_eq!(stdout(&output), stdout(&formatted));
+}
+
+#[test]
+fn manifest_format_jsonld_emits_the_envelope_when_nothing_is_labeled() {
+    let dir = scratch_dir("manifest-jsonld-empty");
+    let profile = write(&dir, "anchor.yaml", ANCHOR_PROFILE);
+    let document = write(
+        &dir,
+        "empty.json",
+        r#"{"root":{"type":"document","id":"doc","context":"DocContext"}}"#,
+    );
+    let output = run(&["manifest", &profile, &document, "--format", "jsonld"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let text = stdout(&output);
+    let got: Value = serde_json::from_str(&text).expect("JSON-LD JSON");
+    assert_eq!(
+        got,
+        json!({
+            "@context": {
+                "@vocab": "https://www.kaleidl.org/ns#",
+                "labels": { "@container": "@list" }
+            },
+            "@type": "LabelManifest",
+            "schema": "kaleidl-label-manifest-jsonld/1",
+            "labels": [],
+        })
+    );
+    assert!(text.contains("\"labels\": []"), "{text}");
+    assert!(text.ends_with('\n'));
+    assert!(!text.ends_with("\n\n"));
+
+    let formatted = run(&["label", &profile, &document, "--format", "jsonld"]);
+    assert!(formatted.status.success(), "{}", stderr(&formatted));
+    assert_eq!(text, stdout(&formatted));
+}
+
+#[test]
+fn manifest_rejects_unknown_formats_and_lists_jsonld_in_help() {
+    let output = run(&["manifest", &profile(), &document(), "--format", "yaml"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stderr(&output).contains("invalid argument: --format yaml"),
+        "{}",
+        stderr(&output)
+    );
+
+    let help = run(&["manifest", "--help"]);
+    assert!(help.status.success(), "{}", stderr(&help));
+    assert!(
+        stdout(&help).contains(
+            "manifest [--catalog FILE] [--compiled] [--format json|jsonld] PROFILE DOCUMENT"
+        ),
+        "{}",
+        stdout(&help)
+    );
+    let label_help = run(&["label", "--help"]);
+    assert!(label_help.status.success(), "{}", stderr(&label_help));
+    assert!(
+        stdout(&label_help).contains("[--format json|text|manifest|jsonld]"),
+        "{}",
+        stdout(&label_help)
+    );
+    let usage = run(&["help"]);
+    assert!(usage.status.success(), "{}", stderr(&usage));
+    assert!(
+        stdout(&usage).contains("--format jsonld"),
+        "{}",
+        stdout(&usage)
     );
 }
 

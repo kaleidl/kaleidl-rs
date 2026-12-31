@@ -8,7 +8,8 @@
 //! document carries against the profile; `compile` writes the cached
 //! profile form; `to-lml` prints a profile's canonical LML; `validate`
 //! loads profiles; `lint` reports profile findings; `manifest` prints
-//! every label's provenance; `relabel` runs the incremental-relabel
+//! every label's provenance (or its JSON-LD manifest with `--format
+//! jsonld`); `relabel` runs the incremental-relabel
 //! check; `diff` compares the labels and anchors two profiles give the
 //! same document; `lint-document` lints the content tree without a
 //! profile; `label-report` labels error-tolerantly — the elements that
@@ -38,11 +39,13 @@ const USAGE: &str = concat!(
     "usage: kaleidl <command> [options] [args]\n",
     "\n",
     "commands:\n",
-    "  label [--catalog FILE] [--format json|text|manifest] [--compiled] PROFILE DOCUMENT\n",
+    "  label [--catalog FILE] [--format json|text|manifest|jsonld] [--compiled] PROFILE DOCUMENT\n",
     "      label the document tree with the profile; prints the labels\n",
     "      keyed by element id (assignment and reference); manifest adds\n",
     "      each label's provenance: hierarchical path, sequence_value,\n",
-    "      position, labeller_id and anchor; --compiled reads a compiled profile\n",
+    "      position, labeller_id and anchor; jsonld prints the JSON-LD\n",
+    "      label manifest (kaleidl-label-manifest-jsonld/1); --compiled\n",
+    "      reads a compiled profile\n",
     "  verify [--labels FILE] [--catalog FILE] [--format text|json] [--compiled] PROFILE DOCUMENT\n",
     "      re-label the document and check the labels the document\n",
     "      carries — each element's \"label\" (or \"kaleidl-assignment\" /\n",
@@ -64,10 +67,12 @@ const USAGE: &str = concat!(
     "      finding per line (path, severity, code, instance, message)\n",
     "      with --format text, a {path: [findings]} JSON object with\n",
     "      --format json; exits 1 on any \"error\" finding\n",
-    "  manifest [--catalog FILE] [--compiled] PROFILE DOCUMENT\n",
+    "  manifest [--catalog FILE] [--compiled] [--format json|jsonld] PROFILE DOCUMENT\n",
     "      print every label's provenance (hierarchical path,\n",
     "      sequence_value, position, labeller_id and anchor) keyed by\n",
-    "      element id, in document order\n",
+    "      element id, in document order; --format json (the default)\n",
+    "      prints that map, --format jsonld the JSON-LD label manifest\n",
+    "      (kaleidl-label-manifest-jsonld/1)\n",
     "  relabel [--catalog FILE] [--compiled] [--manifest] PROFILE DOCUMENT\n",
     "      label the document, apply the fuzzer's deterministic edit to\n",
     "      its root, relabel through Session::relabel and hold the result\n",
@@ -110,14 +115,14 @@ const USAGE: &str = concat!(
 );
 
 const LABEL_USAGE: &str =
-    "usage: kaleidl label [--catalog FILE] [--format json|text|manifest] [--compiled] PROFILE DOCUMENT";
+    "usage: kaleidl label [--catalog FILE] [--format json|text|manifest|jsonld] [--compiled] PROFILE DOCUMENT";
 const VERIFY_USAGE: &str = "usage: kaleidl verify [--labels FILE] [--catalog FILE] [--format text|json] [--compiled] PROFILE DOCUMENT";
 const COMPILE_USAGE: &str = "usage: kaleidl compile PROFILE [OUT]";
 const TO_LML_USAGE: &str = "usage: kaleidl to-lml PROFILE";
 const VALIDATE_USAGE: &str = "usage: kaleidl validate PROFILE...";
 const LINT_USAGE: &str = "usage: kaleidl lint [--format text|json] PROFILE...";
 const MANIFEST_USAGE: &str =
-    "usage: kaleidl manifest [--catalog FILE] [--compiled] PROFILE DOCUMENT";
+    "usage: kaleidl manifest [--catalog FILE] [--compiled] [--format json|jsonld] PROFILE DOCUMENT";
 const RELABEL_USAGE: &str =
     "usage: kaleidl relabel [--catalog FILE] [--compiled] [--manifest] PROFILE DOCUMENT";
 const DIFF_USAGE: &str =
@@ -439,7 +444,7 @@ fn cmd_label(args: &[String]) -> std::result::Result<i32, Failure> {
         println!("{LABEL_USAGE}");
         return Ok(0);
     }
-    let format = parsed.format_or(&["json", "text", "manifest"], "json")?;
+    let format = parsed.format_or(&["json", "text", "manifest", "jsonld"], "json")?;
     let (profile_path, document_path) = parsed.pair(LABEL_USAGE)?;
     let (tree, engine) = label_document(
         profile_path,
@@ -455,6 +460,7 @@ fn cmd_label(args: &[String]) -> std::result::Result<i32, Failure> {
             }
         }
         "manifest" => println!("{}", Value::Object(manifest_map(&labels))),
+        "jsonld" => print!("{}", engine.result().manifest_jsonld_json()),
         _ => {
             let mut out = Map::new();
             for (id, label) in &labels {
@@ -467,11 +473,12 @@ fn cmd_label(args: &[String]) -> std::result::Result<i32, Failure> {
 }
 
 fn cmd_manifest(args: &[String]) -> std::result::Result<i32, Failure> {
-    let parsed = InputArgs::parse(args, &["--catalog", "--compiled"])?;
+    let parsed = InputArgs::parse(args, &["--catalog", "--compiled", "--format"])?;
     if parsed.help {
         println!("{MANIFEST_USAGE}");
         return Ok(0);
     }
+    let format = parsed.format_or(&["json", "jsonld"], "json")?;
     let (profile_path, document_path) = parsed.pair(MANIFEST_USAGE)?;
     let (tree, engine) = label_document(
         profile_path,
@@ -479,6 +486,10 @@ fn cmd_manifest(args: &[String]) -> std::result::Result<i32, Failure> {
         parsed.compiled,
         parsed.catalog.as_deref(),
     )?;
+    if format == "jsonld" {
+        print!("{}", engine.result().manifest_jsonld_json());
+        return Ok(0);
+    }
     let labels = ordered_labels(&tree, engine.result());
     println!("{}", Value::Object(manifest_map(&labels)));
     Ok(0)

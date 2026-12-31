@@ -13,7 +13,10 @@ the same labels in Ruby, Python, Rust and TypeScript.
 
 This crate is the core engine — small, fast, and the reference the other
 runtimes are checked against. It implements MN 112, the published
-specification for document labeling (LADL).
+specification for document labeling (LADL). The same conformance vectors
+drive every runtime: see [kaleidl.org](https://www.kaleidl.org) and the
+[kaleidl-testsuite](https://github.com/kaleidl/kaleidl-testsuite)
+(`RUNTIME-CONTRACT.md`).
 
 ## Installation
 
@@ -86,6 +89,9 @@ ancestor-chain path), `sequence_value`, `position` and `labeller_id` —
 and `result.manifest()` (or `result.manifest_json()`) gives every labeled
 element's record keyed by element id, in document order: the provenance
 behind each label, not only its two rendered forms.
+`result.manifest_jsonld()` (or `result.manifest_jsonld_json()`) projects
+the same records into the JSON-LD label manifest
+(`kaleidl-label-manifest-jsonld/1`; see below).
 The repository also carries the tools that generate and check the shared
 worked documents: `gen_vectors`, `check_realization`, `coverage`,
 `manifest` (the provenance of every label, printed as JSON), `bench`
@@ -153,6 +159,54 @@ order, errors in document/plan order), `--format text` prints one line
 per labeled element (`label`, id, assignment, reference, anchor) then
 one per error (`error`, element, code, message), tab-separated, and the
 command exits 0 even when the report carries errors.
+
+## JSON-LD manifest (standards-as-data)
+
+Every label already carries its provenance record. `result.manifest_jsonld()`
+projects the label manifest into the `kaleidl-label-manifest-jsonld/1`
+JSON-LD envelope — a deterministic, derived addressing layer for standards
+pipelines and AI agents (W3C Web Annotation / SMART Information Model 2.0
+style targeting), with each entry's `anchor` as a stable fragment
+identifier. `result.manifest_jsonld_json()` returns the pretty-printed
+form (2-space indent, trailing newline), as does the CLI:
+
+```sh
+kaleidl manifest --format jsonld PROFILE DOCUMENT   # or: kaleidl label --format jsonld PROFILE DOCUMENT
+```
+
+```json
+{
+  "@context": {
+    "@vocab": "https://www.kaleidl.org/ns#",
+    "labels": { "@container": "@list" }
+  },
+  "@type": "LabelManifest",
+  "schema": "kaleidl-label-manifest-jsonld/1",
+  "labels": [
+    {
+      "@type": "ElementLabel",
+      "element": "scope",
+      "assignment": "1",
+      "reference": "Clause 1",
+      "hierarchical": "1",
+      "sequence_value": "1",
+      "position": 1,
+      "labeller_id": "clause_labeller",
+      "anchor": null
+    }
+  ]
+}
+```
+
+`labels` carries one `ElementLabel` per existing label-manifest entry, in
+that manifest's order and under its rules (elements without an id are
+omitted; a repeated id keeps its first position and takes the last
+label). Entry members are the manifest's own — `assignment`, `reference`,
+`hierarchical`, `sequence_value`, `position` (integer), `labeller_id`,
+`anchor` (string or `null`, always present) — under the fixed key order
+shown. An empty manifest still emits the envelope with `"labels": []`.
+`manifest` keeps its JSON map as the default output; `--format jsonld`
+selects the JSON-LD projection.
 
 ## Convention profiles
 
@@ -267,6 +321,10 @@ document_json, labels_json?)` returns the labels map keyed by element id
 (`assignment` and `reference`), `manifest(profile, document_json,
 labels_json?)` every label's full record (assignment, reference,
 hierarchical path, sequence value, position, labeller id, anchor),
+`manifest_jsonld(profile, document_json, labels_json?)` the JSON-LD label
+manifest (`kaleidl-label-manifest-jsonld/1`) and
+`manifest_jsonld_compiled(compiled, document_json, labels_json?)` the
+same from a compiled profile,
 `profile_to_lml(profile)` the canonical LML realization,
 `lint_document_json(document_json)` the document-lint findings array
 (`code`, `severity`, `element`, `message`), `label_report_json(profile,

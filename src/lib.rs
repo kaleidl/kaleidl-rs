@@ -730,6 +730,14 @@ impl<'a> Iterator for DepthFirst<'a> {
     }
 }
 
+/// The schema tag of the JSON-LD label manifest
+/// (kaleidl/kaleidl-rs#161): [`Result::manifest_jsonld`] writes it.
+pub const MANIFEST_JSONLD_SCHEMA: &str = "kaleidl-label-manifest-jsonld/1";
+
+/// The `@vocab` namespace of the JSON-LD label manifest: the Kaleidl
+/// vocabulary the manifest's members project into.
+pub const MANIFEST_JSONLD_VOCAB: &str = "https://www.kaleidl.org/ns#";
+
 /// The output of a labeling run (the gem's `Runtime::Result`): the
 /// [`Label`] assigned to each content element, in document order,
 /// with lookup by element identity.
@@ -863,6 +871,60 @@ impl Result {
         text.push('\n');
         text
     }
+
+    /// The label manifest as JSON-LD (kaleidl/kaleidl-rs#161): the
+    /// `kaleidl-label-manifest-jsonld/1` projection of [`Result::manifest`].
+    /// One `ElementLabel` per manifest entry — the manifest's records,
+    /// order and rules (elements without an id are omitted; a repeated
+    /// id keeps its first position and takes the last label) — in the
+    /// format's fixed key order. An empty manifest still carries the
+    /// envelope with an empty `labels` array. `anchor` doubles as a
+    /// stable fragment identifier for standards-as-data addressing.
+    pub fn manifest_jsonld(&self) -> serde_json::Value {
+        let manifest = self.manifest();
+        let labels: Vec<serde_json::Value> = manifest
+            .as_object()
+            .into_iter()
+            .flat_map(|entries| entries.iter())
+            .map(|(id, record)| jsonld_entry(id, record))
+            .collect();
+        serde_json::json!({
+            "@context": {
+                "@vocab": MANIFEST_JSONLD_VOCAB,
+                "labels": { "@container": "@list" }
+            },
+            "@type": "LabelManifest",
+            "schema": MANIFEST_JSONLD_SCHEMA,
+            "labels": labels,
+        })
+    }
+
+    /// The JSON-LD label manifest as pretty-printed JSON (2-space
+    /// indent) with a trailing newline: the exact output of the CLI's
+    /// `--format jsonld` (kaleidl/kaleidl-rs#161).
+    pub fn manifest_jsonld_json(&self) -> String {
+        let mut text = serde_json::to_string_pretty(&self.manifest_jsonld())
+            .unwrap_or_else(|err| err.to_string());
+        text.push('\n');
+        text
+    }
+}
+
+/// One JSON-LD `ElementLabel` record (kaleidl/kaleidl-rs#161): the
+/// element id under `element` and the manifest record's members, in
+/// the format's fixed key order.
+fn jsonld_entry(id: &str, record: &serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
+        "@type": "ElementLabel",
+        "element": id,
+        "assignment": record["assignment"],
+        "reference": record["reference"],
+        "hierarchical": record["hierarchical"],
+        "sequence_value": record["sequence_value"],
+        "position": record["position"],
+        "labeller_id": record["labeller_id"],
+        "anchor": record["anchor"],
+    })
 }
 
 impl Label {
