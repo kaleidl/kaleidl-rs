@@ -36,6 +36,14 @@ const compiled = pkg.compile_profile(profileText);
 pkg.label_compiled(compiled, documentJson, labelsJson);
 pkg.manifest_compiled(compiled, documentJson, labelsJson);
 
+// LML modules from an in-memory file map (kaleidl/kaleidl-rs#154): files
+// maps POSIX-style paths relative to `basePath` to LML source text;
+// `basePath` is the virtual directory of the entry source ("." when the
+// keys are relative to the entry file's directory). The result is the
+// same compiled envelope compile_profile returns.
+const files = { "base.lml": baseText, "sub/x.lml": extraText };
+const compiledModules = pkg.compile_profile_with_imports(entryText, ".", JSON.stringify(files));
+
 // Relabel a changed subtree from a session (kaleidl/kaleidl-rs#91): the
 // document is labeled once; relabel(path, subtreeJson) edits that
 // labeling and returns the manifest JSON of the edited document.
@@ -51,7 +59,10 @@ pkg.set_cldr_artifact("plural-rules.json", text);     // one artifact per manife
 ```
 
 * `profileText` — the profile source, LML or the YAML realization
-  (detected by a `schema:` line)
+  (detected by a `schema:` line), or a compiled profile envelope
+  (`kaleidl-profile-compiled/1`): `label`, `manifest`, `profile_to_lml`
+  and `label_report_json` all accept the compiled form beside the
+  sources
 * `documentJson` — `{"root": element}` or a bare element, the testsuite
   vectors' shape (`id`, `type`, `context`, `number`, `children`)
 * `labelsJson` — optional host label catalog (JSON message id → Fluent
@@ -59,6 +70,7 @@ pkg.set_cldr_artifact("plural-rules.json", text);     // one artifact per manife
 * `label` returns the labels map `{ "id": { "assignment": …, "reference": … } }`
   as a JSON string; errors are thrown as `JsValue` strings
 * `compile_profile` / `label_compiled` / `manifest_compiled` — the compiled-profile cache (kaleidl/kaleidl-rs#86, kaleidl/kaleidl-rs#92): the same bytes the core's `profile_to_compiled` writes, so a browser compiles once (an LML edit no longer pays the grammar) and labels each document or edit from the compiled text; a foreign schema tag or an invalid cache is refused exactly as in Rust
+* `compile_profile_with_imports(profileSource, basePath, filesJson)` compiles an LML module that imports other LML modules (kaleidl/kaleidl-rs#154): `filesJson` is a JSON object mapping POSIX-style paths relative to `basePath` to LML source text (`{"base.lml": "…", "sub/x.lml": "…"}`); `basePath` is the virtual directory of the entry source (`"."` for keys relative to the entry file's directory). Imports resolve relative to the importing file's directory, depth-first in file order, normalized lexically; a diamond loads once, a cycle is an error, an `override` replaces the same-named instance in place, and missing, absolute or escaping paths are errors. The result is the same `kaleidl-profile-compiled/1` envelope as `compile_profile`, so `label_compiled`, `manifest_compiled`, `Session` and `label_report_json` work on it unchanged
 * `manifest` takes the same inputs and returns the label manifest
   (kaleidl/kaleidl-rs#85): `{ "id": { "assignment", "reference",
   "hierarchical", "sequence_value", "position", "labeller_id",

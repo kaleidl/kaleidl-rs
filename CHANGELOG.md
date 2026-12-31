@@ -7,6 +7,39 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Wasm LML modules and compiled-profile acceptance
+  (kaleidl/kaleidl-rs#154): the core gains
+  `load_lml_with_imports(source, base_path, files)` — the in-memory
+  file-map form of `load_lml_with_base` / `load_lml_file_with_imports`,
+  resolving `import "path"` relative to the importing module's
+  directory (depth-first in file order, normalized lexically; a diamond
+  loads once, a cycle is an error, `override` replaces an instance in
+  place, and missing, absolute or escaping paths are errors) — and the
+  wasm crate exports
+  `compile_profile_with_imports(profile_source, base_path, files_json)`,
+  returning the same `kaleidl-profile-compiled/1` envelope
+  `compile_profile` returns. The profile-taking wasm entry points
+  (`label`, `manifest`, `profile_to_lml`, `label_report_json`) detect
+  and load a compiled envelope beside the LML and YAML sources, so a
+  profile compiled with imports runs through `label_report_json`
+  without the grammar.
+- Convention and Metanorma flavor catalogue library API
+  (kaleidl/kaleidl-rs#155): the core exposes `Convention` / `Flavor`
+  records (`id`, `title`, `description`, `lml`, `yaml`),
+  `conventions()` / `convention(id)`, `flavors()` / `flavor(id)` and
+  the schema-validating `parse_conventions` / `parse_flavors` over the
+  embedded `src/conventions.json` (`kaleidl-conventions/1`, catalogue
+  order) and `src/flavors.json` (`kaleidl-flavors/1`, stable id order);
+  the CLI's `profile list` and `init` read the same accessors with
+  byte-identical output.
+- CLI `label-report` subcommand (kaleidl/kaleidl-rs#156):
+  `kaleidl label-report [--catalog FILE] [--compiled] [--format json|text] PROFILE DOCUMENT`
+  runs the error-tolerant `Engine::label_report` and prints the
+  `{labels, anchors, errors}` report as pretty JSON (the shape of
+  `vectors/expected/label-report.json`, labels/anchors in document
+  order, errors in document/plan order) or a line-per-item text
+  rendering (labeled elements, then errors); it exits 0 even when the
+  report carries errors.
 - Wasm exports for the conformance kit (kaleidl/kaleidl-rs#148):
   `lint_document_json(document_json)` returns the document-lint findings
   array (`code`, `severity`, `element`, `message`) in the exact shape

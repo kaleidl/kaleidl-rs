@@ -18,6 +18,12 @@
 //! * [`compile_profile`] — the compiled cache form of a profile,
 //!   [`label_compiled`] / [`manifest_compiled`] label from it without
 //!   the grammar (kaleidl/kaleidl-rs#92)
+//! * [`compile_profile_with_imports`] — the compiled cache form of an
+//!   LML module that resolves its `import "path"` directives (and
+//!   whole-instance `override`s) from an in-memory file map, so a host
+//!   without a filesystem compiles a multi-file profile
+//!   (kaleidl/kaleidl-rs#154); the profile-taking entry points accept
+//!   the compiled envelope beside the LML and YAML sources
 //! * [`load_cldr_data_text`] / [`set_cldr_artifact`] — the CLDR package
 //!   installed from memory, so plural selectors resolve in the browser
 //!   (kaleidl/kaleidl-rs#102)
@@ -56,10 +62,34 @@ fn parse_element(value: &serde_json::Value) -> kaleidl::Element {
     }
 }
 
-/// Loads a profile from its source text: the YAML realization when a
-/// `schema:` key starts a line (its top-level mapping), the LML
-/// realization otherwise (the SSOT).
+/// Whether a profile source is a compiled-profile envelope
+/// (kaleidl/kaleidl-rs#154): the JSON object `compile_profile` writes,
+/// recognised by its `kaleidl-profile-compiled/` schema tag. A foreign
+/// tag still routes to the compiled loader, which refuses it with the
+/// schema error.
+fn is_compiled_envelope(source: &str) -> bool {
+    if !source.trim_start().starts_with('{') {
+        return false;
+    }
+    serde_json::from_str::<serde_json::Value>(source)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("schema")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+        })
+        .is_some_and(|schema| schema.starts_with("kaleidl-profile-compiled/"))
+}
+
+/// Loads a profile from its source text: a compiled-profile envelope
+/// when it carries the compiled schema tag (kaleidl/kaleidl-rs#154),
+/// the YAML realization when a `schema:` key starts a line (its
+/// top-level mapping), the LML realization otherwise (the SSOT).
 fn load_profile_source(source: &str) -> Result<kaleidl::Profile, String> {
+    if is_compiled_envelope(source) {
+        return load_compiled(source);
+    }
     let is_yaml = source
         .lines()
         .any(|line| line.trim_start().starts_with("schema:"));
@@ -144,8 +174,25 @@ fn load_compiled(compiled: &str) -> Result<kaleidl::Profile, String> {
 
 fn compile_profile_json(profile_source: &str) -> Result<String, String> {
     let profile = load_profile_source(profile_source)?;
+    compile_loaded_profile(profile)
+}
+
+fn compile_loaded_profile(profile: kaleidl::Profile) -> Result<String, String> {
     let bytes = kaleidl::profile_to_compiled(&profile).map_err(|err| err.to_string())?;
     String::from_utf8(bytes).map_err(|err| err.to_string())
+}
+
+fn compile_profile_with_imports_json(
+    profile_source: &str,
+    base_path: &str,
+    files_json: &str,
+) -> Result<String, String> {
+    let files: HashMap<String, String> = serde_json::from_str(files_json).map_err(|err| {
+        format!("files_json: expected a JSON object mapping paths to LML source text: {err}")
+    })?;
+    let profile = kaleidl::load_lml_with_imports(profile_source, base_path, &files)
+        .map_err(|err| err.to_string())?;
+    compile_loaded_profile(profile)
 }
 
 fn label_compiled_json(
@@ -239,6 +286,28 @@ pub fn compile_profile(profile_source: &str) -> Result<String, JsValue> {
     compile_profile_json(profile_source).map_err(js_error)
 }
 
+/// A compiled profile from LML modules held in memory
+/// (kaleidl/kaleidl-rs#154): [`compile_profile`] for an entry source
+/// whose `import "path"` directives resolve against `files_json`, a
+/// JSON object mapping POSIX-style paths relative to `base_path` to LML
+/// source text (e.g. `{"base.lml": "…", "sub/x.lml": "…"}`). `base_path`
+/// is the virtual directory of the entry source (`"."` when the keys
+/// are relative to the entry file's directory). Imports resolve relative
+/// to the importing file's directory, depth-first in file order,
+/// normalized lexically; a diamond loads once, a cycle is an error, and
+/// an `override` replaces the same-named instance in place. Returns the
+/// same `kaleidl-profile-compiled/1` envelope [`compile_profile`]
+/// returns, so [`label_compiled`], [`manifest_compiled`], `Session`
+/// and [`label_report_json`] work on it unchanged.
+#[wasm_bindgen]
+pub fn compile_profile_with_imports(
+    profile_source: &str,
+    base_path: &str,
+    files_json: &str,
+) -> Result<String, JsValue> {
+    compile_profile_with_imports_json(profile_source, base_path, files_json).map_err(js_error)
+}
+
 /// [`label`] from a compiled profile (see [`compile_profile`]).
 #[wasm_bindgen]
 pub fn label_compiled(
@@ -286,9 +355,10 @@ pub fn version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
-/// Labels the document tree with the profile: the profile source (LML
-/// or YAML), the document JSON (`{ "root": element }` or a bare
-/// element), and an optional host label catalog JSON.
+/// Labels the document tree with the profile: the profile source (LML,
+/// the YAML realization or a compiled profile envelope), the document
+/// JSON (`{ "root": element }` or a bare element), and an optional host
+/// label catalog JSON.
 #[wasm_bindgen]
 pub fn label(
     profile: &str,
@@ -299,7 +369,8 @@ pub fn label(
     label_json(profile, document_json, labels_json.as_deref()).map_err(js_error)
 }
 
-/// The canonical LML realization of a profile.
+/// The canonical LML realization of a profile (LML, the YAML realization
+/// or a compiled profile envelope).
 #[wasm_bindgen]
 pub fn profile_to_lml(profile_source: &str) -> Result<String, JsValue> {
     let profile = load_profile_source(profile_source).map_err(js_error)?;
@@ -310,7 +381,7 @@ pub fn profile_to_lml(profile_source: &str) -> Result<String, JsValue> {
 /// full record (`assignment`, `reference`, `hierarchical`,
 /// `sequence_value`, `position`, `labeller_id`, `anchor`) keyed by
 /// element id, in document order (kaleidl/kaleidl-rs#85, #136); same
-/// inputs as [`label`].
+/// inputs as [`label`] (including a compiled profile envelope).
 #[wasm_bindgen]
 pub fn manifest(
     profile: &str,
@@ -337,7 +408,9 @@ pub fn lint_document_json(document_json: &str) -> Result<String, JsValue> {
 /// the labels and anchors of the elements that rendered, keyed by
 /// element id in document order, and the errors in document/plan order —
 /// the exact shape of `vectors/expected/label-report.json`; same inputs
-/// as [`label`].
+/// as [`label`], accepting a compiled profile envelope (including one
+/// compiled with [`compile_profile_with_imports`]) beside the LML and
+/// YAML sources (kaleidl/kaleidl-rs#154).
 #[wasm_bindgen]
 pub fn label_report_json(
     profile_source: &str,
@@ -732,5 +805,241 @@ mod tests {
         )))
         .expect("profile loads");
         assert!(label_report_output(profile, "not a document", None).is_err());
+    }
+
+    // The in-memory LML modules (kaleidl/kaleidl-rs#154): an entry
+    // source imports modules from a files map keyed relative to the
+    // base directory, compiling to the same envelope compile_profile
+    // writes.
+
+    const MODULE_BASE: &str = "LabelContext \"C\" {\n  name = \"c\"\n}\n\
+        LabelTemplate \"T\" {\n  pattern = \"%n\"\n}\n\
+        Labeller \"L\" {\n  id = \"l\"\n  type = \"clause\"\n  context = ref:(C)\n  \
+        template = ref:(T)\n  sequence = ref:(DecimalNumericSequence)\n}\n";
+
+    const MODULE_OVERRIDE_CHILD: &str = "import \"base.lml\"\n\n\
+        override LabelTemplate \"T\" {\n  pattern = \"U%n\"\n}\n\n\
+        LabelTemplate \"U\" {\n  pattern = \"U%n\"\n}\n";
+
+    fn files_json(entries: &[(&str, &str)]) -> String {
+        let map: serde_json::Map<String, serde_json::Value> = entries
+            .iter()
+            .map(|(path, source)| {
+                (
+                    path.to_string(),
+                    serde_json::Value::String(source.to_string()),
+                )
+            })
+            .collect();
+        serde_json::Value::Object(map).to_string()
+    }
+
+    fn compiled_instance_names(compiled: &str) -> Vec<String> {
+        load_compiled(compiled)
+            .expect("the compiled envelope loads")
+            .instances
+            .iter()
+            .map(|instance| instance.name.clone())
+            .collect()
+    }
+
+    #[test]
+    fn compile_profile_with_imports_compiles_the_modules_vector() {
+        let dir = format!("{}/profiles/modules", vectors());
+        let base = read(&format!("{dir}/base.lml"));
+        let child = read(&format!("{dir}/child.lml"));
+        let flat = read(&format!("{dir}/child.flat.lml"));
+        let document = read(&format!("{}/documents/modules-tree.json", vectors()));
+        let expected: serde_json::Value = serde_json::from_str(&read(&format!(
+            "{}/expected/modules-tree-labels.json",
+            vectors()
+        )))
+        .unwrap();
+
+        for (base_path, files) in [
+            (
+                ".",
+                files_json(&[("base.lml", &base), ("child.lml", &child)]),
+            ),
+            (
+                "profiles/modules",
+                files_json(&[("base.lml", &base), ("child.lml", &child)]),
+            ),
+            (
+                "profiles/modules",
+                files_json(&[
+                    ("profiles/modules/base.lml", &base),
+                    ("profiles/modules/child.lml", &child),
+                ]),
+            ),
+        ] {
+            let compiled = compile_profile_with_imports_json(&child, base_path, &files)
+                .expect("the modules compile");
+            assert!(compiled.contains("kaleidl-profile-compiled/1"));
+            // The compiled envelope is the same form compile_profile
+            // writes: the flat twin compiles to the identical bytes.
+            assert_eq!(compiled, compile_profile_json(&flat).unwrap());
+            let labels: serde_json::Value =
+                serde_json::from_str(&label_compiled_json(&compiled, &document, None).unwrap())
+                    .unwrap();
+            assert_eq!(labels, expected);
+            let manifest = manifest_compiled_json(&compiled, &document, None).unwrap();
+            assert_eq!(
+                manifest,
+                manifest_json(load_profile_source(&flat).unwrap(), &document, None).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn compile_profile_with_imports_resolves_nested_and_diamond_imports() {
+        let mid = "import \"../base.lml\"\n\nLabelTemplate \"M\" {\n  pattern = \"M%n\"\n}\n";
+        let files = files_json(&[
+            ("base.lml", MODULE_BASE),
+            ("sub/mid.lml", mid),
+            ("diamond_a.lml", "import \"base.lml\"\n"),
+            ("diamond_b.lml", "import \"base.lml\"\n"),
+        ]);
+        // Nested: the entry imports sub/mid.lml, which imports ../base.lml.
+        let nested = compile_profile_with_imports_json("import \"sub/mid.lml\"\n", ".", &files)
+            .expect("nested imports compile");
+        assert_eq!(compiled_instance_names(&nested), ["C", "T", "L", "M"]);
+        // Diamond: b and c import the same base, which loads once.
+        let diamond = compile_profile_with_imports_json(
+            "import \"diamond_a.lml\"\nimport \"diamond_b.lml\"\n",
+            ".",
+            &files,
+        )
+        .expect("the diamond compiles");
+        assert_eq!(compiled_instance_names(&diamond), ["C", "T", "L"]);
+    }
+
+    #[test]
+    fn compile_profile_with_imports_applies_overrides_in_place() {
+        let files = files_json(&[
+            ("base.lml", MODULE_BASE),
+            ("child.lml", MODULE_OVERRIDE_CHILD),
+        ]);
+        let compiled = compile_profile_with_imports_json(MODULE_OVERRIDE_CHILD, ".", &files)
+            .expect("the override compiles");
+        assert_eq!(compiled_instance_names(&compiled), ["C", "T", "L", "U"]);
+        let profile = load_compiled(&compiled).unwrap();
+        let template = profile
+            .instances
+            .iter()
+            .find(|instance| instance.name == "T")
+            .unwrap();
+        assert_eq!(template.prop_str("pattern"), Some("U%n"));
+        // An override that changes the instance type is refused.
+        let bad = "import \"base.lml\"\n\noverride LabelStyle \"L\" {\n  name = \"S\"\n}\n";
+        let err =
+            compile_profile_with_imports_json(bad, ".", &files).expect_err("type change refused");
+        assert!(err.contains("changes its type"), "{err}");
+    }
+
+    #[test]
+    fn compile_profile_with_imports_rejects_cycles_missing_absolute_and_escapes() {
+        let cyclic = files_json(&[
+            ("a.lml", "import \"b.lml\"\n"),
+            ("b.lml", "import \"a.lml\"\n"),
+        ]);
+        let err =
+            compile_profile_with_imports_json("import \"a.lml\"\n", ".", &cyclic).unwrap_err();
+        assert!(err.contains("import cycle"), "{err}");
+
+        let base = files_json(&[("base.lml", MODULE_BASE)]);
+        let err =
+            compile_profile_with_imports_json("import \"absent.lml\"\n", ".", &base).unwrap_err();
+        assert!(err.contains("absent.lml"), "{err}");
+
+        let err =
+            compile_profile_with_imports_json("import \"/base.lml\"\n", ".", &base).unwrap_err();
+        assert!(err.contains("absolute"), "{err}");
+
+        let err =
+            compile_profile_with_imports_json("import \"../base.lml\"\n", ".", &base).unwrap_err();
+        assert!(err.contains("escapes the base directory"), "{err}");
+        let nested = files_json(&[("sub/x.lml", "import \"../../base.lml\"\n")]);
+        let err =
+            compile_profile_with_imports_json("import \"sub/x.lml\"\n", ".", &nested).unwrap_err();
+        assert!(err.contains("escapes the base directory"), "{err}");
+
+        // A malformed files map is refused before loading.
+        let err = compile_profile_with_imports_json("", ".", "[]").unwrap_err();
+        assert!(err.contains("files_json"), "{err}");
+        let err = compile_profile_with_imports_json("", ".", "{").unwrap_err();
+        assert!(err.contains("files_json"), "{err}");
+        let err = compile_profile_with_imports_json("", ".", r#"{"a.lml": 1}"#).unwrap_err();
+        assert!(err.contains("files_json"), "{err}");
+    }
+
+    #[test]
+    fn compiled_profiles_are_accepted_by_the_profile_entry_points() {
+        // label_report_json on a compiled profile matches the source.
+        let source = read(&format!("{}/profiles/anchors_label_style.lml", vectors()));
+        let document = read(&format!("{}/documents/label-report-tree.json", vectors()));
+        let expected: serde_json::Value =
+            serde_json::from_str(&read(&format!("{}/expected/label-report.json", vectors())))
+                .unwrap();
+        let compiled = compile_profile_json(&source).unwrap();
+        let from_source =
+            label_report_output(load_profile_source(&source).unwrap(), &document, None).unwrap();
+        let from_compiled =
+            label_report_output(load_profile_source(&compiled).unwrap(), &document, None).unwrap();
+        assert_eq!(from_compiled, from_source);
+        let got: serde_json::Value = serde_json::from_str(&from_compiled).unwrap();
+        assert_eq!(got, expected);
+
+        // The other profile-taking entry points accept the envelope too
+        // (compared on a document the strict labeling succeeds on).
+        let strict_doc = read(&format!("{}/documents/anchors-tree.json", vectors()));
+        assert_eq!(
+            label_json(load_profile_source(&compiled).unwrap(), &strict_doc, None).unwrap(),
+            label_json(load_profile_source(&source).unwrap(), &strict_doc, None).unwrap()
+        );
+        assert_eq!(
+            manifest_json(load_profile_source(&compiled).unwrap(), &strict_doc, None).unwrap(),
+            manifest_json(load_profile_source(&source).unwrap(), &strict_doc, None).unwrap()
+        );
+        assert_eq!(
+            kaleidl::profile_to_lml(&load_profile_source(&compiled).unwrap()).unwrap(),
+            kaleidl::profile_to_lml(&load_profile_source(&source).unwrap()).unwrap()
+        );
+        // A foreign compiled schema tag is refused as a compiled profile,
+        // not parsed as LML.
+        let err = load_profile_source(r#"{"schema":"kaleidl-profile-compiled/2","instances":[]}"#)
+            .unwrap_err();
+        assert!(err.contains("unsupported compiled profile schema"), "{err}");
+
+        // A profile compiled with imports runs through label_report_json
+        // without needing the grammar, matching the flattened source.
+        let dir = format!("{}/profiles/modules", vectors());
+        let base = read(&format!("{dir}/base.lml"));
+        let child = read(&format!("{dir}/child.lml"));
+        let flat = read(&format!("{dir}/child.flat.lml"));
+        let modules_doc = read(&format!("{}/documents/modules-tree.json", vectors()));
+        let compiled_imports = compile_profile_with_imports_json(
+            &child,
+            ".",
+            &files_json(&[("base.lml", &base), ("child.lml", &child)]),
+        )
+        .unwrap();
+        let from_imports = label_report_output(
+            load_profile_source(&compiled_imports).unwrap(),
+            &modules_doc,
+            None,
+        )
+        .unwrap();
+        let from_flat =
+            label_report_output(load_profile_source(&flat).unwrap(), &modules_doc, None).unwrap();
+        assert_eq!(from_imports, from_flat);
+        let report: serde_json::Value = serde_json::from_str(&from_imports).unwrap();
+        let expected_labels: serde_json::Value = serde_json::from_str(&read(&format!(
+            "{}/expected/modules-tree-labels.json",
+            vectors()
+        )))
+        .unwrap();
+        assert_eq!(report["labels"], expected_labels);
+        assert_eq!(report["errors"], serde_json::json!([]));
     }
 }

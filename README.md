@@ -143,10 +143,28 @@ when no errors occur. `LabelError::diagnostic()` maps a failure onto its
 
 The `kaleidl` CLI adds `diff OLD_PROFILE NEW_PROFILE DOCUMENT`
 (`--format text|json`, comparing assignment, reference, hierarchical and
-anchor per element id) and `lint-document DOCUMENT`
-(`--format text|json|sarif`).
+anchor per element id), `lint-document DOCUMENT`
+(`--format text|json|sarif`), and `label-report [--catalog FILE]
+[--compiled] [--format json|text] PROFILE DOCUMENT` — the error-tolerant
+report: `--format json` (the default) prints the `{labels, anchors,
+errors}` report as pretty JSON in the shape of
+`vectors/expected/label-report.json` (labels and anchors in document
+order, errors in document/plan order), `--format text` prints one line
+per labeled element (`label`, id, assignment, reference, anchor) then
+one per error (`error`, element, code, message), tab-separated, and the
+command exits 0 even when the report carries errors.
 
 ## Convention profiles
+
+The convention and Metanorma flavor catalogues are also library
+accessors: `kaleidl::conventions()` and `kaleidl::convention(id)` return
+`Convention` records (`id`, `title`, `description`, `lml`, `yaml`) in
+catalogue order over the embedded `conventions.json`
+(`kaleidl-conventions/1`); `kaleidl::flavors()` and `kaleidl::flavor(id)`
+return `Flavor` records in stable id order over the embedded
+`flavors.json` (`kaleidl-flavors/1`). `kaleidl::parse_conventions` /
+`kaleidl::parse_flavors` validate any catalogue source against the same
+schema tags.
 
 `kaleidl profile list [--json]` lists the convention profile library
 vendored from kaleidl/kaleidl-testsuite `data/conventions.json`
@@ -214,6 +232,33 @@ anything the loaders refuse (a duplicate name, a malformed or unresolved
 its source: the round trip is `Profile`-equal for every vector profile,
 and a compiled profile reproduces the golden-tree labels byte-exact.
 
+## LML modules from an in-memory map
+
+An LML profile can spread across modules with `import "path"` and
+whole-instance `override`s. Alongside the filesystem loaders
+(`load_lml_file`, `load_lml_with_base`), the core resolves those imports
+from a caller-supplied file map — the form a host without a filesystem
+uses (kaleidl/kaleidl-rs#154):
+
+```rust
+use std::collections::HashMap;
+
+let files: HashMap<String, String> = HashMap::from([
+    ("base.lml".to_string(), base_source),
+    ("sub/extra.lml".to_string(), extra_source),
+]);
+let profile = kaleidl::load_lml_with_imports(entry_source, ".", &files)?;
+```
+
+`files` maps POSIX-style paths relative to `base_path` to LML source
+text; `base_path` is the virtual directory of the entry source (`"."`
+when the keys are relative to the entry file's directory). Imports
+resolve relative to the importing file's directory, depth-first in file
+order, normalized lexically; a diamond loads once, a cycle is an error,
+an `override` replaces the same-named instance in place (the instance
+type must not change), and a missing path, an absolute path or a path
+escaping `base_path` is an error.
+
 ## WebAssembly
 
 `wasm/` is the `kaleidl-wasm` crate: wasm-bindgen bindings over the same
@@ -226,8 +271,12 @@ hierarchical path, sequence value, position, labeller id, anchor),
 `lint_document_json(document_json)` the document-lint findings array
 (`code`, `severity`, `element`, `message`), `label_report_json(profile,
 document_json, labels_json?)` the error-tolerant report `{labels,
-anchors, errors}`, `version()` the core version; the profile source is
-LML or the YAML realization. Build with
+anchors, errors}`, `compile_profile(profile)` the compiled cache
+envelope, `compile_profile_with_imports(profile_source, base_path,
+files_json)` the compiled envelope of an LML module whose imports come
+from an in-memory file map, `version()` the core version; the profile
+source is LML or the YAML realization, and the profile-taking entry
+points also accept a compiled profile envelope. Build with
 `cargo build --manifest-path wasm/Cargo.toml --release --target wasm32-unknown-unknown`;
 `cargo test --manifest-path wasm/Cargo.toml` runs the JSON helpers
 natively against the golden vectors.
