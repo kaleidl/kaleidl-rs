@@ -3,6 +3,14 @@
 All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+
+- Vectors at kaleidl-testsuite v0.1.12 (the Metanorma flavor profile
+  corpus: 36 real flavor profiles with probe trees and expected maps,
+  `docs/flavors.md`); CI pins `TESTSUITE_REF` v0.1.12.
+
 ## [0.1.29] - 2026-12-31
 
 ### Added
