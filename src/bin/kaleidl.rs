@@ -11,7 +11,9 @@
 //! every label's provenance; `relabel` runs the incremental-relabel
 //! check; `diff` compares the labels and anchors two profiles give the
 //! same document; `lint-document` lints the content tree without a
-//! profile; `version` prints the core version.
+//! profile; `profile list` lists the convention profile catalogue and
+//! `init` writes a convention profile's source; `version` prints the
+//! core version.
 //!
 //! No new dependencies: arguments parse with `std::env` like the other
 //! bins. A profile path ending in `.yaml` or `.yml` parses as YAML,
@@ -23,6 +25,7 @@
 use std::collections::{HashMap, HashSet};
 
 use kaleidl::{Element, Engine, Finding, Label, Profile, Result as LabelResult, Session};
+use serde::Deserialize;
 use serde_json::{Map, Value};
 
 /// The version of the core crate — both the CLI and the engine, so
@@ -78,6 +81,13 @@ const USAGE: &str = concat!(
     "      lint the content tree without a profile: missing or duplicate\n",
     "      element ids, self and dangling targets; text prints one finding\n",
     "      per line (code, severity, element, message)\n",
+    "  profile list [--json]\n",
+    "      list the convention profile catalogue: one line per convention\n",
+    "      (id, title, description); --json prints a JSON array of\n",
+    "      {id, title, description} entries in catalogue order\n",
+    "  init <convention> [--format lml|yaml] [--out FILE]\n",
+    "      write a convention profile's source (default LML) to FILE, or\n",
+    "      to stdout; --format yaml writes the YAML realization\n",
     "  version\n",
     "      the core version\n",
     "\n",
@@ -102,6 +112,8 @@ const DIFF_USAGE: &str =
     "usage: kaleidl diff [--format text|json] OLD_PROFILE NEW_PROFILE DOCUMENT";
 const LINT_DOCUMENT_USAGE: &str =
     "usage: kaleidl lint-document [--format text|json|sarif] DOCUMENT";
+const PROFILE_USAGE: &str = "usage: kaleidl profile list [--json]";
+const INIT_USAGE: &str = "usage: kaleidl init <convention> [--format lml|yaml] [--out FILE]";
 
 /// A CLI-level failure: its message prints as `kaleidl: <message>` and
 /// the process exits with `status` (2 for a usage error, 1 for a
@@ -157,6 +169,8 @@ fn run(args: &[String]) -> std::result::Result<i32, Failure> {
         "relabel" => cmd_relabel(rest),
         "diff" => cmd_diff(rest),
         "lint-document" => cmd_lint_document(rest),
+        "profile" => cmd_profile(rest),
+        "init" => cmd_init(rest),
         "version" | "--version" | "-v" => cmd_version(),
         "help" | "--help" | "-h" => {
             print!("{USAGE}");
@@ -1136,6 +1150,164 @@ fn cmd_lint_document(args: &[String]) -> std::result::Result<i32, Failure> {
                 );
             }
         }
+    }
+    Ok(0)
+}
+
+// ---------------------------------------------------------------------------
+// profile list / init (kaleidl/kaleidl-rs#139): the convention profile
+// library from kaleidl/kaleidl-testsuite.
+
+/// The convention profile catalogue (kaleidl/kaleidl-testsuite#121),
+/// vendored verbatim from kaleidl/kaleidl-testsuite
+/// `data/conventions.json`: the `kaleidl-conventions/1` schema with the
+/// seven convention profiles, each carrying its `id`, `title`,
+/// `description` and its LML source and YAML realization.
+///
+/// Provenance: https://github.com/kaleidl/kaleidl-testsuite/blob/main/data/conventions.json
+const CONVENTIONS_JSON: &str = include_str!("../conventions.json");
+
+/// The schema tag the vendored convention catalogue declares.
+const CONVENTIONS_SCHEMA: &str = "kaleidl-conventions/1";
+
+/// One convention profile of the catalogue.
+#[derive(Deserialize)]
+struct Convention {
+    id: String,
+    title: String,
+    description: String,
+    lml: String,
+    yaml: String,
+}
+
+/// The `kaleidl-conventions/1` catalogue envelope.
+#[derive(Deserialize)]
+struct ConventionCatalogue {
+    schema: String,
+    conventions: Vec<Convention>,
+}
+
+/// Parses the embedded convention catalogue, refusing a schema other
+/// than `kaleidl-conventions/1`.
+fn conventions() -> std::result::Result<Vec<Convention>, Failure> {
+    let catalogue: ConventionCatalogue = serde_json::from_str(CONVENTIONS_JSON)
+        .map_err(|err| fail(format!("conventions.json: {err}")))?;
+    if catalogue.schema != CONVENTIONS_SCHEMA {
+        return Err(fail(format!(
+            "unsupported convention catalogue schema {:?} (expected {:?})",
+            catalogue.schema, CONVENTIONS_SCHEMA
+        )));
+    }
+    Ok(catalogue.conventions)
+}
+
+fn cmd_profile(args: &[String]) -> std::result::Result<i32, Failure> {
+    let Some(subcommand) = args.first() else {
+        return Err(usage(PROFILE_USAGE));
+    };
+    match subcommand.as_str() {
+        "list" => cmd_profile_list(&args[1..]),
+        "help" | "--help" | "-h" => {
+            println!("{PROFILE_USAGE}");
+            Ok(0)
+        }
+        other => Err(Failure::new(
+            format!("unknown profile subcommand {other:?} (see `kaleidl help`)"),
+            2,
+        )),
+    }
+}
+
+fn cmd_profile_list(args: &[String]) -> std::result::Result<i32, Failure> {
+    let mut json = false;
+    for arg in args {
+        if is_help(arg) {
+            println!("{PROFILE_USAGE}");
+            return Ok(0);
+        } else if arg == "--json" {
+            json = true;
+        } else if arg.starts_with('-') && arg != "-" {
+            return Err(fail(format!("invalid option: {arg}")));
+        } else {
+            return Err(usage(PROFILE_USAGE));
+        }
+    }
+    let conventions = conventions()?;
+    if json {
+        let entries: Vec<Value> = conventions
+            .iter()
+            .map(|convention| {
+                serde_json::json!({
+                    "id": &convention.id,
+                    "title": &convention.title,
+                    "description": &convention.description,
+                })
+            })
+            .collect();
+        println!("{}", Value::Array(entries));
+    } else {
+        for convention in &conventions {
+            println!(
+                "{}\t{}\t{}",
+                convention.id, convention.title, convention.description
+            );
+        }
+    }
+    Ok(0)
+}
+
+fn cmd_init(args: &[String]) -> std::result::Result<i32, Failure> {
+    let mut format = "lml".to_string();
+    let mut out_path: Option<String> = None;
+    let mut positional: Vec<String> = Vec::new();
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        let option = arg.split_once('=').map_or(arg, |(option, _)| option);
+        if is_help(arg) {
+            println!("{INIT_USAGE}");
+            return Ok(0);
+        } else if option == "--format" {
+            let value = option_value(args, &mut index, "--format")?;
+            if value != "lml" && value != "yaml" {
+                return Err(fail(format!("invalid argument: --format {value}")));
+            }
+            format = value;
+        } else if option == "--out" {
+            out_path = Some(option_value(args, &mut index, "--out")?);
+        } else if arg.starts_with('-') && arg != "-" {
+            return Err(fail(format!("invalid option: {arg}")));
+        } else {
+            positional.push(arg.to_string());
+        }
+        index += 1;
+    }
+    if positional.len() != 1 {
+        return Err(usage(INIT_USAGE));
+    }
+    let id = positional[0].as_str();
+    let conventions = conventions()?;
+    let Some(convention) = conventions.iter().find(|convention| convention.id == id) else {
+        let valid: Vec<&str> = conventions
+            .iter()
+            .map(|convention| convention.id.as_str())
+            .collect();
+        return Err(Failure::new(
+            format!("unknown convention {id:?} (valid: {})", valid.join(", ")),
+            2,
+        ));
+    };
+    let source = if format == "yaml" {
+        &convention.yaml
+    } else {
+        &convention.lml
+    };
+    match out_path {
+        Some(out) => {
+            std::fs::write(&out, source)
+                .map_err(|err| fail(format!("cannot write {out}: {err}")))?;
+        }
+        None => print!("{source}"),
     }
     Ok(0)
 }

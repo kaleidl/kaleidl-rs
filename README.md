@@ -146,6 +146,26 @@ The `kaleidl` CLI adds `diff OLD_PROFILE NEW_PROFILE DOCUMENT`
 anchor per element id) and `lint-document DOCUMENT`
 (`--format text|json|sarif`).
 
+## Convention profiles
+
+`kaleidl profile list [--json]` lists the convention profile library
+vendored from kaleidl/kaleidl-testsuite `data/conventions.json`
+(`kaleidl-conventions/1`): seven ready-made profiles — `ietf-rfc`,
+`ieee-sa`, `legal`, `patents`, `academic`, `book` and `markdown-docs`.
+Text prints one line per convention (`id`, `title`, `description`
+tab-separated); `--json` prints a JSON array of `{id, title, description}`
+entries in catalogue order.
+
+`kaleidl init <convention> [--format lml|yaml] [--out FILE]` writes the
+chosen convention's profile source to `FILE`, or to stdout when `--out`
+is omitted; the default format is the LML realization and `--format yaml`
+writes the YAML realization. Both load as valid profiles; an unknown
+convention exits 2 naming the valid ids. Start a document family from:
+
+```sh
+kaleidl init ietf-rfc --out my-style.lml
+```
+
 ## Profile validation
 
 `load_profile` / `load_yaml` / `load_lml` enforce the MN 112 "Validation"
