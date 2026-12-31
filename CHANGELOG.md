@@ -3,7 +3,7 @@
 All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.1.30] - 2026-12-31
 
 ### Added
 
@@ -63,6 +63,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- The wasm crate version tracks the core release (`wasm/Cargo.toml`
+  is 0.1.30), so the wasm `version()` export and the conformance kit's
+  wasm row report the release version instead of lagging at 0.1.27
+  (kaleidl/kaleidl-rs#157).
 - Vectors at kaleidl-testsuite v0.1.12 (the Metanorma flavor profile
   corpus: 36 real flavor profiles with probe trees and expected maps,
   `docs/flavors.md`); CI pins `TESTSUITE_REF` v0.1.12.
