@@ -3,11 +3,11 @@ name = "kaleidl"
 version = "0.1.30"
 edition = "2021"
 license = "MIT"
-description = "MN 112 labeling engine (Rust port of kaleidl)"
+description = "Declarative document labeling and numbering engine (MN 112 / LADL): clauses, annexes, figures, tables, notes, cross-references — deterministic across Ruby, Python, Rust and TypeScript"
 repository = "https://github.com/kaleidl/kaleidl-rs"
 homepage = "https://www.kaleidl.org"
 documentation = "https://docs.rs/kaleidl"
-keywords = ["mn-112", "ladl", "labeling", "document", "standards"]
+keywords = ["mn-112", "ladl", "labeling", "numbering", "cross-references"]
 categories = ["text-processing"]
 # The WebAssembly bindings (wasm/) and the C ABI crate (c-abi/) with
 # its language bindings (bindings/) are separate packages, not published

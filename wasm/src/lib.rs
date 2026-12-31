@@ -15,6 +15,11 @@
 //!   record (`{ "id": { "assignment", "reference", "hierarchical",
 //!   "sequence_value", "position", "labeller_id" } }`), in document
 //!   order (kaleidl/kaleidl-rs#85)
+//! * [`manifest_jsonld`] / [`manifest_jsonld_compiled`] — the JSON-LD
+//!   label manifest (`kaleidl-label-manifest-jsonld/1`): the manifest
+//!   projected into a `LabelManifest` envelope of `ElementLabel`
+//!   records for standards-as-data addressing
+//!   (kaleidl/kaleidl-rs#161)
 //! * [`compile_profile`] — the compiled cache form of a profile,
 //!   [`label_compiled`] / [`manifest_compiled`] label from it without
 //!   the grammar (kaleidl/kaleidl-rs#92)
@@ -167,6 +172,16 @@ fn manifest_json(
     })
 }
 
+fn manifest_jsonld_json(
+    profile: kaleidl::Profile,
+    document_json: &str,
+    labels_json: Option<&str>,
+) -> Result<String, String> {
+    with_labeled(profile, document_json, labels_json, |_, result| {
+        result.manifest_jsonld_json()
+    })
+}
+
 /// Loads a compiled profile envelope (kaleidl/kaleidl-rs#86).
 fn load_compiled(compiled: &str) -> Result<kaleidl::Profile, String> {
     kaleidl::load_profile_compiled(compiled.as_bytes()).map_err(|err| err.to_string())
@@ -211,6 +226,15 @@ fn manifest_compiled_json(
 ) -> Result<String, String> {
     let profile = load_compiled(compiled)?;
     manifest_json(profile, document_json, labels_json)
+}
+
+fn manifest_jsonld_compiled_json(
+    compiled: &str,
+    document_json: &str,
+    labels_json: Option<&str>,
+) -> Result<String, String> {
+    let profile = load_compiled(compiled)?;
+    manifest_jsonld_json(profile, document_json, labels_json)
 }
 
 /// Pretty-printed JSON with a trailing newline, the form the core's
@@ -328,6 +352,17 @@ pub fn manifest_compiled(
     manifest_compiled_json(compiled, document_json, labels_json.as_deref()).map_err(js_error)
 }
 
+/// [`manifest_jsonld`] from a compiled profile (see
+/// [`compile_profile`]).
+#[wasm_bindgen]
+pub fn manifest_jsonld_compiled(
+    compiled: &str,
+    document_json: &str,
+    labels_json: Option<String>,
+) -> Result<String, JsValue> {
+    manifest_jsonld_compiled_json(compiled, document_json, labels_json.as_deref()).map_err(js_error)
+}
+
 /// Installs the rhoella-cldr package's manifest for the in-memory source
 /// (kaleidl/kaleidl-rs#102): a host without a filesystem — the browser —
 /// fetches the artifacts it needs and registers each with
@@ -390,6 +425,22 @@ pub fn manifest(
 ) -> Result<String, JsValue> {
     let profile = load_profile_source(profile).map_err(js_error)?;
     manifest_json(profile, document_json, labels_json.as_deref()).map_err(js_error)
+}
+
+/// The JSON-LD label manifest of a labeled document
+/// (kaleidl/kaleidl-rs#161): the `kaleidl-label-manifest-jsonld/1`
+/// envelope — `@context`, `@type: LabelManifest`, `schema`, `labels` —
+/// whose `ElementLabel` entries are the manifest's records in document
+/// order, pretty-printed with a trailing newline; same inputs as
+/// [`manifest`] (including a compiled profile envelope).
+#[wasm_bindgen]
+pub fn manifest_jsonld(
+    profile: &str,
+    document_json: &str,
+    labels_json: Option<String>,
+) -> Result<String, JsValue> {
+    let profile = load_profile_source(profile).map_err(js_error)?;
+    manifest_jsonld_json(profile, document_json, labels_json.as_deref()).map_err(js_error)
 }
 
 /// Lints a content tree without a profile (kaleidl/kaleidl-rs#148): the
@@ -477,6 +528,13 @@ impl Session {
     pub fn manifest(&self) -> String {
         self.inner.result().manifest_json()
     }
+
+    /// The JSON-LD label manifest of the document as last labeled or
+    /// relabeled (kaleidl/kaleidl-rs#161): the shape [`manifest_jsonld`]
+    /// returns.
+    pub fn manifest_jsonld(&self) -> String {
+        self.inner.result().manifest_jsonld_json()
+    }
 }
 
 #[cfg(test)]
@@ -489,6 +547,38 @@ mod tests {
 
     fn read(path: &str) -> String {
         std::fs::read_to_string(path).unwrap_or_else(|err| panic!("{path}: {err}"))
+    }
+
+    /// The JSON-LD envelope the format derives from a manifest map
+    /// (kaleidl/kaleidl-rs#161), built independently of the bindings.
+    fn expected_jsonld(manifest: &serde_json::Value) -> serde_json::Value {
+        let labels: Vec<serde_json::Value> = manifest
+            .as_object()
+            .expect("manifest object")
+            .iter()
+            .map(|(id, record)| {
+                serde_json::json!({
+                    "@type": "ElementLabel",
+                    "element": id,
+                    "assignment": record["assignment"],
+                    "reference": record["reference"],
+                    "hierarchical": record["hierarchical"],
+                    "sequence_value": record["sequence_value"],
+                    "position": record["position"],
+                    "labeller_id": record["labeller_id"],
+                    "anchor": record["anchor"],
+                })
+            })
+            .collect();
+        serde_json::json!({
+            "@context": {
+                "@vocab": "https://www.kaleidl.org/ns#",
+                "labels": { "@container": "@list" }
+            },
+            "@type": "LabelManifest",
+            "schema": "kaleidl-label-manifest-jsonld/1",
+            "labels": labels,
+        })
     }
 
     #[test]
@@ -587,6 +677,142 @@ mod tests {
                 .collect();
             assert_eq!(serde_json::Value::Object(anchors), expected_anchors);
         }
+    }
+
+    #[test]
+    fn manifest_jsonld_matches_the_golden_tree_manifest_envelope() {
+        let manifest: serde_json::Value = serde_json::from_str(&read(&format!(
+            "{}/expected/golden-tree-manifest.json",
+            vectors()
+        )))
+        .unwrap();
+        let document = read(&format!("{}/documents/golden-tree.json", vectors()));
+        let profile = read(&format!("{}/profiles/iso_iec_label_style.lml", vectors()));
+        let out = manifest_jsonld(&profile, &document, None).expect("JSON-LD manifest runs");
+        assert!(out.ends_with('\n'));
+        assert!(!out.ends_with("\n\n"), "exactly one trailing newline");
+
+        let got: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let expected = expected_jsonld(&manifest);
+        assert_eq!(
+            serde_json::to_string(&got).unwrap(),
+            serde_json::to_string(&expected).unwrap()
+        );
+        assert_eq!(
+            out,
+            format!("{}\n", serde_json::to_string_pretty(&expected).unwrap())
+        );
+        let keys: Vec<&str> = got
+            .as_object()
+            .expect("JSON-LD object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(keys, ["@context", "@type", "schema", "labels"]);
+        assert_eq!(got["@type"], "LabelManifest");
+        assert_eq!(got["schema"], "kaleidl-label-manifest-jsonld/1");
+        let labels = got["labels"].as_array().expect("labels array");
+        assert_eq!(labels.len(), manifest.as_object().unwrap().len());
+        let entry_keys: Vec<&str> = labels[0]
+            .as_object()
+            .expect("entry object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            entry_keys,
+            [
+                "@type",
+                "element",
+                "assignment",
+                "reference",
+                "hierarchical",
+                "sequence_value",
+                "position",
+                "labeller_id",
+                "anchor"
+            ]
+        );
+        assert_eq!(labels[0]["element"], "scope");
+        assert_eq!(labels[0]["labeller_id"], "clause_labeller");
+        assert_eq!(labels[0]["anchor"], serde_json::Value::Null);
+
+        // The YAML realization and a compiled profile give the same out.
+        let yaml = read(&format!("{}/profiles/iso_iec_label_style.yaml", vectors()));
+        assert_eq!(
+            manifest_jsonld(&yaml, &document, None).expect("YAML JSON-LD manifest runs"),
+            out
+        );
+        let compiled = compile_profile_json(&profile).expect("compiles");
+        assert_eq!(
+            manifest_jsonld_compiled(&compiled, &document, None)
+                .expect("compiled JSON-LD manifest runs"),
+            out
+        );
+    }
+
+    #[test]
+    fn manifest_jsonld_carries_present_and_null_anchors() {
+        let manifest: serde_json::Value = serde_json::from_str(&read(&format!(
+            "{}/expected/anchors-tree-manifest.json",
+            vectors()
+        )))
+        .unwrap();
+        let document = read(&format!("{}/documents/anchors-tree.json", vectors()));
+        for profile_name in ["anchors_label_style.lml", "anchors_label_style.yaml"] {
+            let profile = read(&format!("{}/profiles/{profile_name}", vectors()));
+            let out = manifest_jsonld(&profile, &document, None).expect("JSON-LD manifest runs");
+            let got: serde_json::Value = serde_json::from_str(&out).unwrap();
+            let expected = expected_jsonld(&manifest);
+            assert_eq!(
+                serde_json::to_string(&got).unwrap(),
+                serde_json::to_string(&expected).unwrap(),
+                "{profile_name}"
+            );
+            let labels = got["labels"].as_array().expect("labels array");
+            let c1 = labels
+                .iter()
+                .find(|entry| entry["element"] == "c1")
+                .expect("c1 entry");
+            assert_eq!(c1["anchor"], "clause-1");
+            let s1 = labels
+                .iter()
+                .find(|entry| entry["element"] == "s1")
+                .expect("s1 entry");
+            assert_eq!(s1["anchor"], serde_json::Value::Null);
+            assert!(s1.as_object().unwrap().contains_key("anchor"));
+        }
+    }
+
+    #[test]
+    fn manifest_jsonld_emits_the_envelope_when_nothing_is_labeled() {
+        let profile = "\
+schema: mn112/1
+instances:
+- name: DocContext
+  type: LabelContext
+  properties: { name: document }
+- name: ClauseLabeller
+  type: Labeller
+  properties:
+    id: clause_labeller
+    context: {ref: DocContext}
+    type: clause
+    sequence: {ref: DecimalNumericSequence}
+    template: [ref: ClauseTemplate]
+- name: ClauseTemplate
+  type: LabelTemplate
+  properties: { pattern: \"%n\" }
+";
+        let document = r#"{"root":{"type":"document","id":"doc","context":"DocContext"}}"#;
+        let out = manifest_jsonld(profile, document, None).expect("empty JSON-LD manifest runs");
+        let got: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(got["labels"], serde_json::json!([]));
+        assert_eq!(got["@type"], "LabelManifest");
+        assert_eq!(got["schema"], "kaleidl-label-manifest-jsonld/1");
+        assert!(out.contains("\"labels\": []"), "{out}");
+        assert!(out.ends_with('\n'));
+        assert!(!out.ends_with("\n\n"));
     }
 
     #[test]
@@ -729,12 +955,20 @@ mod tests {
             session.result().manifest_json(),
             manifest_json(source, &document, None).expect("full manifest")
         );
+        assert_eq!(
+            session.result().manifest_jsonld_json(),
+            manifest_jsonld(&profile, &document, None).expect("full JSON-LD manifest")
+        );
         session
             .relabel(&[annex_index], parse_element(&annex))
             .expect("relabel");
         let source = load_profile_source(&profile).expect("loads");
         let full = manifest_json(source, &edited.to_string(), None).expect("full manifest");
         assert_eq!(session.result().manifest_json(), full);
+        assert_eq!(
+            session.result().manifest_jsonld_json(),
+            manifest_jsonld(&profile, &edited.to_string(), None).expect("full JSON-LD manifest")
+        );
 
         // The relabel path is validated like the core's.
         let err = match session.relabel(&[99], parse_element(&annex)) {
@@ -742,6 +976,20 @@ mod tests {
             Err(err) => err,
         };
         assert!(err.to_string().contains("not in the labeled tree"));
+    }
+
+    #[test]
+    fn a_wasm_session_exposes_the_jsonld_manifest() {
+        let profile = read(&format!("{}/profiles/iso_iec_label_style.lml", vectors()));
+        let document = read(&format!("{}/documents/golden-tree.json", vectors()));
+        let compiled = compile_profile_json(&profile).expect("compiles");
+        let session = Session {
+            inner: session_new(&compiled, &document, None).expect("session"),
+        };
+        assert_eq!(
+            session.manifest_jsonld(),
+            manifest_jsonld(&profile, &document, None).expect("JSON-LD manifest")
+        );
     }
 
     // The in-memory CLDR source (kaleidl/kaleidl-rs#102): with the

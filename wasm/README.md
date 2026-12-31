@@ -26,6 +26,7 @@ await init();
 pkg.version();                                       // the core version
 pkg.label(profileText, documentJson, labelsJson);    // labels map JSON by element id
 pkg.manifest(profileText, documentJson, labelsJson); // every label's full record (see below)
+pkg.manifest_jsonld(profileText, documentJson, labelsJson); // JSON-LD label manifest
 pkg.profile_to_lml(profileText);                     // canonical LML realization
 pkg.lint_document_json(documentJson);                // document-lint findings array
 pkg.label_report_json(profileText, documentJson, labelsJson); // { labels, anchors, errors }
@@ -35,6 +36,7 @@ pkg.label_report_json(profileText, documentJson, labelsJson); // { labels, ancho
 const compiled = pkg.compile_profile(profileText);
 pkg.label_compiled(compiled, documentJson, labelsJson);
 pkg.manifest_compiled(compiled, documentJson, labelsJson);
+pkg.manifest_jsonld_compiled(compiled, documentJson, labelsJson);
 
 // LML modules from an in-memory file map (kaleidl/kaleidl-rs#154): files
 // maps POSIX-style paths relative to `basePath` to LML source text;
@@ -50,6 +52,7 @@ const compiledModules = pkg.compile_profile_with_imports(entryText, ".", JSON.st
 const session = new pkg.Session(compiled, documentJson, labelsJson);
 session.relabel(new Uint32Array([1, 0]), subtreeJson); // path = child indices from the root
 session.manifest();
+session.manifest_jsonld();                            // the JSON-LD label manifest
 
 // The CLDR package from memory (kaleidl/kaleidl-rs#102): a browser has no
 // filesystem, so the host fetches the rhoella-cldr artifacts it needs and
@@ -79,6 +82,16 @@ pkg.set_cldr_artifact("plural-rules.json", text);     // one artifact per manife
   the 1-based position, the assigning labeller, the element's anchor
   or null), the same record the `manifest` bin and the Ruby CLI's
   `--format manifest` print
+* `manifest_jsonld(profileText, documentJson, labelsJson)` /
+  `manifest_jsonld_compiled(compiled, documentJson, labelsJson)`
+  (kaleidl/kaleidl-rs#161) return the JSON-LD label manifest
+  (`kaleidl-label-manifest-jsonld/1`): the `@context`, `@type:
+  LabelManifest`, `schema` and `labels` envelope whose `ElementLabel`
+  entries (`@type`, `element`, `assignment`, `reference`,
+  `hierarchical`, `sequence_value`, `position`, `labeller_id`,
+  `anchor`) are the manifest's records in document order, pretty-printed
+  with a trailing newline; `Session::manifest_jsonld()` returns the
+  same for the session's current document
 * `lint_document_json(documentJson)` lints the content tree without a
   profile (kaleidl/kaleidl-rs#148): the findings array
   `[{ "code", "severity", "element", "message" }]` — `missing_element_id`,
