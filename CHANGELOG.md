@@ -49,6 +49,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     per element id, and `kaleidl lint-document DOCUMENT [--format
     text|json|sarif]` lints a content tree; `manifest` and
     `label --format manifest` include `anchor`.
+  - C ABI: the `label` op's `anchors` member carries the anchor records
+    and the manifest records carry `anchor` (kaleidl/kaleidl-rs#138).
 
 ## [0.1.28] - 2026-12-30
 

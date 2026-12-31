@@ -57,7 +57,7 @@ The envelope and every op's exact request and response shape are documented in
 [`../../c-abi/README.md`](../../c-abi/README.md):
 
 ```json
-{"ok":true,"result":{"labels":{"c1":{"assignment":"Clause 1","reference":"Clause 1","hierarchical":"1","sequence_value":"1","position":1,"labeller_id":"clause_labeller"}},"anchors":{}}}
+{"ok":true,"result":{"labels":{"c1":{"assignment":"Clause 1","reference":"Clause 1","hierarchical":"1","sequence_value":"1","position":1,"labeller_id":"clause_labeller","anchor":null}},"anchors":{}}}
 ```
 
 ```json

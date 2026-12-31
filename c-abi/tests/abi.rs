@@ -19,6 +19,15 @@ fn vector_json(relative: &str) -> Value {
         .unwrap_or_else(|err| panic!("{relative}: {err}"))
 }
 
+/// The expected manifest record with the `anchor` member the core's
+/// manifest carries (kaleidl/kaleidl-rs#136); the golden vectors carry
+/// no anchors, so the expected value is null.
+fn with_anchor_null(record: &Value) -> Value {
+    let mut record = record.clone();
+    record["anchor"] = Value::Null;
+    record
+}
+
 fn call(op: &str, request: &Value) -> Value {
     let text = kaleidl_c::call(op, &request.to_string());
     serde_json::from_str(&text).unwrap_or_else(|err| panic!("{op}: envelope {text}: {err}"))
@@ -174,7 +183,11 @@ fn label_labels_the_golden_tree_in_both_realizations() {
         // Each label carries its full provenance record (the manifest).
         let manifest_object = manifest.as_object().expect("manifest object");
         for (id, want) in manifest_object {
-            assert_eq!(&labels[id], want, "{format} manifest record {id}");
+            assert_eq!(
+                &labels[id],
+                &with_anchor_null(want),
+                "{format} manifest record {id}"
+            );
         }
         results.push(result);
     }
@@ -238,6 +251,14 @@ fn label_applies_a_host_label_catalog() {
 #[test]
 fn manifest_returns_every_label_record_in_document_order() {
     let expected = vector_json("expected/golden-tree-manifest.json");
+    let expected = Value::Object(
+        expected
+            .as_object()
+            .expect("expected manifest")
+            .iter()
+            .map(|(id, record)| (id.clone(), with_anchor_null(record)))
+            .collect(),
+    );
     let profile = read(&format!("{}/profiles/iso_iec_label_style.lml", vectors()));
     let document = vector_json("documents/golden-tree.json");
     let result = ok(
@@ -245,6 +266,44 @@ fn manifest_returns_every_label_record_in_document_order() {
         &json!({ "profile": profile, "document": document }),
     );
     assert_eq!(result, expected);
+}
+
+#[test]
+fn label_and_manifest_carry_anchors() {
+    let profile = r#"
+instance Doc < LabelContext { name = "document" }
+instance L < Labeller {
+  id = "l"
+  context = ref:(Doc)
+  type = "clause"
+  sequence = ref:(DecimalNumericSequence)
+  template = ref:(T)
+  anchor = "clause-%h"
+}
+instance T < LabelTemplate { pattern = "%n" }
+"#;
+    let document = json!({
+        "root": {
+            "type": "document",
+            "id": "doc",
+            "context": "Doc",
+            "children": [
+                {"type": "clause", "id": "c1"},
+                {"type": "clause", "id": "c2"}
+            ]
+        }
+    });
+    let request = json!({ "profile": profile, "document": document });
+    let result = ok("label", &request);
+    assert_eq!(
+        result["anchors"],
+        json!({ "c1": "clause-1", "c2": "clause-2" })
+    );
+    assert_eq!(result["labels"]["c1"]["anchor"], "clause-1");
+    assert_eq!(result["labels"]["c2"]["anchor"], "clause-2");
+    let manifest = ok("manifest", &request);
+    assert_eq!(manifest["c1"]["anchor"], "clause-1");
+    assert_eq!(manifest["c2"]["anchor"], "clause-2");
 }
 
 #[test]

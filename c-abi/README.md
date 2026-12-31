@@ -136,7 +136,8 @@ Response `result`:
       "hierarchical": "1",
       "sequence_value": "1",
       "position": 1,
-      "labeller_id": "clause_labeller"
+      "labeller_id": "clause_labeller",
+      "anchor": null
     }
   },
   "anchors": {}
@@ -146,10 +147,12 @@ Response `result`:
 `labels` is keyed by element id in document order (an id keeps its
 first position and takes its last label); each entry is the full
 provenance record — `assignment` (the CLI's `label --format json`
-assignment), `reference`, `hierarchical`, `sequence_value`, `position`
-and `labeller_id` (the label manifest record; the optional members are
-`null` when absent). `anchors` is `{}` until the anchor surface of
-kaleidl/kaleidl-rs#136 lands (see "Reserved with #136" below).
+assignment), `reference`, `hierarchical`, `sequence_value`, `position`,
+`labeller_id` and `anchor` (the label manifest record; the optional
+members are `null` when absent). `anchors` maps each element id that
+carries an anchor to its document-unique anchor string
+(kaleidl/kaleidl-rs#136), in document order; it is `{}` when no
+labeller declares an `anchor` pattern.
 
 ### `manifest`
 
@@ -166,13 +169,15 @@ element's full record keyed by element id in document order:
     "hierarchical": "1",
     "sequence_value": "1",
     "position": 1,
-    "labeller_id": "clause_labeller"
+    "labeller_id": "clause_labeller",
+    "anchor": null
   }
 }
 ```
 
-This is the CLI's `manifest` JSON output (the `expected/*-manifest.json`
-vector shape).
+Each record is the label manifest record the CLI's `manifest` JSON
+output carries (kaleidl/kaleidl-rs#136 adds `anchor`, null when the
+labeller declares no anchor).
 
 ### `verify`
 
@@ -301,18 +306,15 @@ The built-in MN 112 default sequence instance names
 (`kaleidl::builtin_sequence_names()`), in the declaration order of
 `builtins.json`.
 
-## Reserved with kaleidl/kaleidl-rs#136
+## Anchors and the remaining engine surface
 
-The document lint, label report and anchor engine surface lands in
-kaleidl/kaleidl-rs#136. Once it does, the dispatcher adds:
+The anchor surface of kaleidl/kaleidl-rs#136 is wired through: `label`
+returns `"anchors"` keyed by element id, and every manifest record
+carries `"anchor"` (null when absent).
 
-- `lint_document` → `{"findings": [{"code", "severity", "element", "message"}]}`
-- `label_report` → `{"labels": {...}, "anchors": {...}, "errors": [{"element", "code", "message"}]}`
-- anchor records under `"anchors"` in the `label` (and manifest) responses.
-
-On a build without #136, `lint_document` and `label_report` are not
-dispatched: they return the unknown-op `KALEIDL_ERROR` envelope, and
-`label` returns `"anchors": {}`.
+The document lint and error-tolerant labeling ops are not yet
+dispatched over the C ABI: `lint_document` and `label_report` return
+the unknown-op `KALEIDL_ERROR` envelope.
 
 ## Example
 
