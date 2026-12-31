@@ -17,6 +17,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   cgo and .NET P/Invoke bindings. The core adds
   `builtin_sequence_names()` for the `sequences` op, and CI gains the
   `c-abi`, Java, Go and `wasm32-wasip1` CLI jobs.
+- C ABI document lint and error-tolerant labeling ops
+  (kaleidl/kaleidl-rs#138): `lint_document` (`{document}` →
+  `{"findings": [{code, severity, element, message}]}`) and
+  `label_report` (`{profile, format?, document, labels?}` →
+  `{"labels": {...}, "anchors": {...}, "errors": [{element, code,
+  message}]}`) over the core's `lint_document` and
+  `Engine::label_report`, with Java/Go/.NET binding helpers for both.
 - Anchors, document lint and error-tolerant labeling
   (kaleidl/kaleidl-rs#136):
   - Anchors: a `Labeller` accepts an optional `anchor` inline template

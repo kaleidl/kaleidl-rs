@@ -86,6 +86,24 @@ public final class KaleidlTest {
                 "sequences op succeeds",
                 sequences);
 
+        String report = Kaleidl.labelReport(PROFILE, DOCUMENT, null);
+        check(
+                report != null
+                        && report.contains("\"ok\":true")
+                        && report.contains("\"assignment\":\"Clause 1\"")
+                        && report.contains("\"anchors\":{}")
+                        && report.contains("\"errors\":[]"),
+                "label_report succeeds",
+                report);
+
+        String lintDocument = Kaleidl.lintDocument(DOCUMENT);
+        check(
+                lintDocument != null
+                        && lintDocument.contains("\"ok\":true")
+                        && lintDocument.contains("\"findings\":[]"),
+                "lint_document reports the clean document",
+                lintDocument);
+
         String direct = Kaleidl.call("manifest", "{\"profile\":" + quote(PROFILE) + ",\"document\":"
                 + DOCUMENT + "}");
         check(

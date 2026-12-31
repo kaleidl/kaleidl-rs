@@ -33,7 +33,8 @@ const char *kaleidl_version(void);
  * Dispatches `op` with the JSON request `request_json`.
  *
  *   op            the op name: "label", "manifest", "verify", "lint",
- *                 "validate", "compile", "to_lml" or "sequences"
+ *                 "lint_document", "label_report", "validate", "compile",
+ *                 "to_lml" or "sequences"
  *   request_json  a JSON object request (see c-abi/README.md)
  *
  * Returns a heap-allocated JSON response envelope to release with

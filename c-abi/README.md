@@ -39,7 +39,8 @@ macOS:
 cc -I c-abi/include app.c c-abi/target/release/libkaleidl_c.a -o app
 ```
 
-The C smoke test (version, successful label, error paths, ownership):
+The C smoke test (version, label, label_report, lint_document, error
+paths, ownership):
 
 ```sh
 cc -I c-abi/include c-abi/tests/smoke.c \
@@ -104,22 +105,37 @@ error envelopes.
 
 ## Request fields
 
-Every op except `sequences` reads these common fields from the request
-JSON object. An empty (or whitespace-only) request string is treated as
-`{}`.
+Every op except `sequences` and `lint_document` reads these common
+fields from the request JSON object. An empty (or whitespace-only)
+request string is treated as `{}`.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `profile` | string | The profile source text. Required by every op except `sequences`. |
+| `profile` | string | The profile source text. Required by every op except `sequences` and `lint_document`. |
 | `format` | string | How `profile` is realized: `"lml"` (default), `"yaml"`, or `"compiled"` (the cache form `compile` returns). |
-| `document` | object or JSON string | The content tree: `{"root": <element>}` or a bare `<element>`. An element is a JSON object with a `type`, optional `id`, `context`, `definition`, `number`, `target` and `children` (recursively the same shape). Required by `label`, `manifest` and `verify`. |
-| `labels` | object | Optional host label catalog: message id → Fluent pattern, with the reserved `_locale` entry selecting the CLDR plural locale (the CLI's `--catalog`). Used by `label`, `manifest` and `verify`. |
+| `document` | object or JSON string | The content tree: `{"root": <element>}` or a bare `<element>`. An element is a JSON object with a `type`, optional `id`, `context`, `definition`, `number`, `target` and `children` (recursively the same shape). Required by `label`, `manifest`, `verify`, `lint_document` and `label_report`. |
+| `labels` | object | Optional host label catalog: message id → Fluent pattern, with the reserved `_locale` entry selecting the CLDR plural locale (the CLI's `--catalog`). Used by `label`, `manifest`, `verify` and `label_report`. |
 | `expected` | object or JSON string | Required by `verify` (see below). |
 
 `document` and `expected` may be given inline as a JSON object or as a
 JSON string that parses to one.
 
 ## Ops
+
+| Op | Request fields | Result |
+| --- | --- | --- |
+| `label` | `profile`, `format?`, `document`, `labels?` | `{"labels": {id: record}, "anchors": {id: anchor}}` |
+| `manifest` | `profile`, `format?`, `document`, `labels?` | `{id: record}` (the label manifest object) |
+| `verify` | `profile`, `format?`, `document`, `labels?`, `expected` | `{"conformant": bool, "mismatches": [...]}` |
+| `lint` | `profile`, `format?` | `{"findings": [...]}` (profile lint) |
+| `lint_document` | `document` | `{"findings": [...]}` (document lint) |
+| `label_report` | `profile`, `format?`, `document`, `labels?` | `{"labels": {...}, "anchors": {...}, "errors": [...]}` |
+| `validate` | `profile`, `format?` | `{"valid": true, "instances": N}` |
+| `compile` | `profile`, `format?` | `{"compiled": "..."}` |
+| `to_lml` | `profile`, `format?` | `{"lml": "..."}` |
+| `sequences` | none | `{"builtins": [...]}` |
+
+Each op's exact response shape is documented below.
 
 ### `label`
 
@@ -247,6 +263,81 @@ Findings are ordered most severe first, then by instance and code.
 `labeller_without_template` (the only `error`),
 `duplicate_labeller_id` and `sequence_shadows_builtin`.
 
+### `lint_document`
+
+Request: `document` (no profile, no `format`).
+
+The content tree checked without a profile — the CLI's `lint-document
+--format json` (kaleidl/kaleidl-rs#136).
+
+Response `result`:
+
+```json
+{
+  "findings": [
+    {
+      "code": "duplicate_element_id",
+      "severity": "error",
+      "element": "x",
+      "message": "Element id 'x' is used by more than one element."
+    }
+  ]
+}
+```
+
+Findings are in depth-first pre-order of the tree, and per element in the
+fixed order `missing_element_id` (warning), `duplicate_element_id`
+(error), `self_target` (error), `dangling_target` (error). `element` is
+`null` when the finding names none (a missing element id). A clean tree
+returns `{"findings": []}`.
+
+### `label_report`
+
+Request: `profile`, optional `format`, `document`, optional `labels`.
+
+Error-tolerant labeling (the core's `Engine::label_report`,
+kaleidl/kaleidl-rs#136): every element that can be labeled is, and each
+element that cannot is reported in `errors` instead of failing the run.
+
+Response `result`:
+
+```json
+{
+  "labels": {
+    "c1": {
+      "assignment": "1",
+      "reference": "1",
+      "hierarchical": "1",
+      "sequence_value": "1",
+      "position": 1,
+      "labeller_id": "clause_labeller",
+      "anchor": null
+    }
+  },
+  "anchors": {},
+  "errors": [
+    {
+      "element": "b1",
+      "code": "KALEIDL_ERROR",
+      "message": "unknown label context condition type: \"element_count_gte\""
+    }
+  ]
+}
+```
+
+`labels` and `anchors` have the `label` op's shape (full manifest records
+including `anchor`, and anchors keyed by element id, in document order);
+elements that failed are omitted from both. `errors` is in document/plan
+order; each entry is `{element, code, message}` with the core's
+`KALEIDL_*` code — `element` is the failing element's id, or `null` for a
+planning failure (e.g. a sequence exhausted while planning, which leaves
+`labels` and `anchors` empty). With no errors the response equals the
+`label` op's `{labels, anchors}`.
+
+Profile loading, request-shape, document-parsing and engine-construction
+failures (e.g. a labeller with no context) are error envelopes, as for
+`label`.
+
 ### `validate`
 
 Request: `profile`, optional `format`.
@@ -306,15 +397,13 @@ The built-in MN 112 default sequence instance names
 (`kaleidl::builtin_sequence_names()`), in the declaration order of
 `builtins.json`.
 
-## Anchors and the remaining engine surface
+## Anchors
 
-The anchor surface of kaleidl/kaleidl-rs#136 is wired through: `label`
-returns `"anchors"` keyed by element id, and every manifest record
-carries `"anchor"` (null when absent).
-
-The document lint and error-tolerant labeling ops are not yet
-dispatched over the C ABI: `lint_document` and `label_report` return
-the unknown-op `KALEIDL_ERROR` envelope.
+The anchor surface of kaleidl/kaleidl-rs#136 is carried through: `label`
+and `label_report` return `"anchors"` keyed by element id (the
+document-unique anchor string, `{}` when no labeller declares an `anchor`
+pattern), and every manifest record in `labels` / `manifest` carries
+`"anchor"` (null when absent).
 
 ## Example
 

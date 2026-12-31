@@ -147,6 +147,69 @@ instances:
     template: [ref: ClauseTemplate]
 "#;
 
+/// A profile whose `bad` labeller's template carries an unknown condition
+/// type: rendering a `bad` element fails, every other element labels.
+const BAD_CONDITION_YAML: &str = r#"
+schema: mn112/1
+instances:
+- name: DocContext
+  type: LabelContext
+  properties: { name: document }
+- name: ClauseLabeller
+  type: Labeller
+  properties:
+    id: clause_labeller
+    context: {ref: DocContext}
+    type: clause
+    sequence: {ref: DecimalNumericSequence}
+    template: [ref: ClauseTemplate]
+- name: BadLabeller
+  type: Labeller
+  properties:
+    id: bad_labeller
+    context: {ref: DocContext}
+    type: bad
+    template: [ref: BadTemplate]
+- name: ClauseTemplate
+  type: LabelTemplate
+  properties: { pattern: "%n" }
+- name: BadTemplate
+  type: LabelTemplate
+  properties:
+    pattern: "BAD"
+    condition: { type: "element_count_gte", threshold: 1 }
+"#;
+
+/// A profile that loads but has a labeller without a context: the
+/// resolver refuses it when the engine is built.
+const NO_CONTEXT_YAML: &str = r#"
+schema: mn112/1
+instances:
+- name: NoContextLabeller
+  type: Labeller
+  properties:
+    id: no_context
+    type: clause
+    template: [ref: ClauseTemplate]
+- name: ClauseTemplate
+  type: LabelTemplate
+  properties: { pattern: "%n" }
+"#;
+
+/// A profile whose clauses carry an anchor pattern.
+const ANCHOR_LML: &str = r#"
+instance Doc < LabelContext { name = "document" }
+instance L < Labeller {
+  id = "l"
+  context = ref:(Doc)
+  type = "clause"
+  sequence = ref:(DecimalNumericSequence)
+  template = ref:(T)
+  anchor = "clause-%h"
+}
+instance T < LabelTemplate { pattern = "%n" }
+"#;
+
 #[test]
 fn version_is_the_crate_version() {
     assert_eq!(kaleidl_c::version(), env!("CARGO_PKG_VERSION"));
@@ -270,18 +333,7 @@ fn manifest_returns_every_label_record_in_document_order() {
 
 #[test]
 fn label_and_manifest_carry_anchors() {
-    let profile = r#"
-instance Doc < LabelContext { name = "document" }
-instance L < Labeller {
-  id = "l"
-  context = ref:(Doc)
-  type = "clause"
-  sequence = ref:(DecimalNumericSequence)
-  template = ref:(T)
-  anchor = "clause-%h"
-}
-instance T < LabelTemplate { pattern = "%n" }
-"#;
+    let profile = ANCHOR_LML;
     let document = json!({
         "root": {
             "type": "document",
@@ -465,6 +517,234 @@ fn lint_returns_profile_findings() {
     assert!(clean_findings
         .iter()
         .all(|finding| finding["severity"] != "error"));
+}
+
+#[test]
+fn lint_document_reports_tree_findings() {
+    // The golden tree is clean: no findings, and no profile is needed.
+    let golden = vector_json("documents/golden-tree.json");
+    let result = ok("lint_document", &json!({ "document": golden }));
+    assert_eq!(result, json!({ "findings": [] }));
+
+    let document = json!({
+        "root": {
+            "type": "document",
+            "id": "doc",
+            "children": [
+                { "type": "clause" },
+                { "type": "clause", "id": "x" },
+                { "type": "note", "id": "x" },
+                { "type": "clause", "id": "self", "target": "self" },
+                { "type": "clause", "id": "dangling", "target": "ghost" }
+            ]
+        }
+    });
+    let expected = json!({
+        "findings": [
+            {
+                "code": "missing_element_id",
+                "severity": "warning",
+                "element": null,
+                "message": "Element of type 'clause' has no id."
+            },
+            {
+                "code": "duplicate_element_id",
+                "severity": "error",
+                "element": "x",
+                "message": "Element id 'x' is used by more than one element."
+            },
+            {
+                "code": "self_target",
+                "severity": "error",
+                "element": "self",
+                "message": "Element 'self' targets itself."
+            },
+            {
+                "code": "dangling_target",
+                "severity": "error",
+                "element": "dangling",
+                "message": "Element 'dangling' targets unknown element id 'ghost'."
+            }
+        ]
+    });
+    // The document may be given inline or as a JSON string.
+    assert_eq!(
+        ok("lint_document", &json!({ "document": document })),
+        expected
+    );
+    assert_eq!(
+        ok(
+            "lint_document",
+            &json!({ "document": document.to_string() })
+        ),
+        expected
+    );
+
+    let missing = err("lint_document", &json!({}));
+    assert_eq!(missing["code"], "KALEIDL_ERROR");
+    assert_eq!(missing["message"], "missing request field: document");
+    let malformed = err("lint_document", &json!({ "document": "{not json" }));
+    assert_eq!(malformed["code"], "KALEIDL_PARSE_ERROR");
+    let typeless = err("lint_document", &json!({ "document": { "id": "no_type" } }));
+    assert_eq!(typeless["code"], "KALEIDL_PARSE_ERROR");
+}
+
+#[test]
+fn label_report_matches_label_on_a_clean_run_and_carries_anchors() {
+    let expected = vector_json("expected/golden-tree-labels.json");
+    let profile = read(&format!("{}/profiles/iso_iec_label_style.lml", vectors()));
+    let document = vector_json("documents/golden-tree.json");
+    let request = json!({ "profile": profile, "document": document });
+    let report = ok("label_report", &request);
+    let label = ok("label", &request);
+    assert_eq!(report["errors"], json!([]));
+    assert_eq!(report["labels"], label["labels"]);
+    assert_eq!(report["anchors"], label["anchors"]);
+    let labels = report["labels"].as_object().expect("labels object");
+    assert!(labels.keys().eq(expected.as_object().unwrap().keys()));
+    for (id, want) in expected.as_object().unwrap() {
+        assert_eq!(labels[id]["assignment"], want["assignment"], "{id}");
+        assert_eq!(labels[id]["reference"], want["reference"], "{id}");
+    }
+
+    // Anchors flow through the report like the label op.
+    let anchor_document = json!({
+        "root": {
+            "type": "document",
+            "id": "doc",
+            "context": "Doc",
+            "children": [
+                { "type": "clause", "id": "c1" },
+                { "type": "clause", "id": "c2" }
+            ]
+        }
+    });
+    let anchor_request = json!({ "profile": ANCHOR_LML, "document": anchor_document });
+    let report = ok("label_report", &anchor_request);
+    assert_eq!(report["errors"], json!([]));
+    assert_eq!(
+        report["anchors"],
+        json!({ "c1": "clause-1", "c2": "clause-2" })
+    );
+    assert_eq!(report["labels"]["c1"]["anchor"], "clause-1");
+    assert_eq!(report["labels"]["c2"]["anchor"], "clause-2");
+    let label = ok("label", &anchor_request);
+    assert_eq!(report["labels"], label["labels"]);
+    assert_eq!(report["anchors"], label["anchors"]);
+}
+
+#[test]
+fn label_report_records_a_per_element_error_and_continues() {
+    let document = json!({
+        "root": {
+            "type": "document",
+            "id": "doc",
+            "context": "DocContext",
+            "children": [
+                { "type": "clause", "id": "c1" },
+                { "type": "bad", "id": "b1" }
+            ]
+        }
+    });
+    let result = ok(
+        "label_report",
+        &json!({ "profile": BAD_CONDITION_YAML, "format": "yaml", "document": document }),
+    );
+    assert_eq!(
+        result["labels"],
+        json!({
+            "c1": {
+                "assignment": "1",
+                "reference": "1",
+                "hierarchical": "1",
+                "sequence_value": "1",
+                "position": 1,
+                "labeller_id": "clause_labeller",
+                "anchor": null
+            }
+        })
+    );
+    assert_eq!(result["anchors"], json!({}));
+    let errors = result["errors"].as_array().expect("errors array");
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0]["element"], "b1");
+    assert_eq!(errors[0]["code"], "KALEIDL_ERROR");
+    assert!(errors[0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("unknown label context condition type"));
+}
+
+#[test]
+fn label_report_planning_failure_is_an_elementless_error() {
+    let document = json!({
+        "root": {
+            "type": "document",
+            "id": "doc",
+            "context": "DocContext",
+            "children": [
+                { "type": "clause", "id": "c1" },
+                { "type": "clause", "id": "c2" }
+            ]
+        }
+    });
+    let result = ok(
+        "label_report",
+        &json!({ "profile": EXHAUST_YAML, "format": "yaml", "document": document }),
+    );
+    assert_eq!(result["labels"], json!({}));
+    assert_eq!(result["anchors"], json!({}));
+    let errors = result["errors"].as_array().expect("errors array");
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0]["element"], Value::Null);
+    assert_eq!(errors[0]["code"], "KALEIDL_SEQUENCE_EXHAUSTED");
+    assert!(errors[0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("sequence exhausted"));
+}
+
+#[test]
+fn label_report_input_problems_are_error_envelopes() {
+    let missing_profile = err("label_report", &json!({ "document": SMOKE_DOCUMENT }));
+    assert_eq!(missing_profile["code"], "KALEIDL_ERROR");
+    assert_eq!(missing_profile["message"], "missing request field: profile");
+
+    let missing_document = err("label_report", &json!({ "profile": SMOKE_LML }));
+    assert_eq!(missing_document["code"], "KALEIDL_ERROR");
+    assert_eq!(
+        missing_document["message"],
+        "missing request field: document"
+    );
+
+    let parse_error = err(
+        "label_report",
+        &json!({ "profile": "not a profile", "document": SMOKE_DOCUMENT }),
+    );
+    assert_eq!(parse_error["code"], "KALEIDL_PARSE_ERROR");
+
+    let resolver_error = err(
+        "label_report",
+        &json!({
+            "profile": NO_CONTEXT_YAML,
+            "format": "yaml",
+            "document": SMOKE_DOCUMENT,
+        }),
+    );
+    assert_eq!(
+        resolver_error["code"], "KALEIDL_RESOLUTION_ERROR",
+        "{resolver_error}"
+    );
+    assert!(resolver_error["message"]
+        .as_str()
+        .unwrap()
+        .contains("declares no context"));
+
+    let bad_format = err(
+        "label_report",
+        &json!({ "profile": SMOKE_LML, "format": "toml", "document": SMOKE_DOCUMENT }),
+    );
+    assert_eq!(bad_format["code"], "KALEIDL_ERROR");
 }
 
 #[test]

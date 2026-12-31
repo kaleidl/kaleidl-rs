@@ -118,6 +118,29 @@ int main(void) {
         kaleidl_free(response);
     }
 
+    /* label_report: the labels, anchors and per-element errors. */
+    char *report = kaleidl_call("label_report", request);
+    check(report != NULL && strstr(report, "\"ok\":true") != NULL,
+          "label_report succeeds", report);
+    if (report != NULL) {
+        check(strstr(report, "\"assignment\":\"Clause 1\"") != NULL,
+              "label_report carries the label", report);
+        check(strstr(report, "\"anchors\":{}") != NULL,
+              "label_report carries the anchors member", report);
+        check(strstr(report, "\"errors\":[]") != NULL,
+              "clean label_report has no errors", report);
+        kaleidl_free(report);
+    }
+
+    /* lint_document checks the tree alone, no profile. */
+    char lint_request[4096];
+    snprintf(lint_request, sizeof lint_request, "{\"document\":%s}", DOCUMENT);
+    char *lint = kaleidl_call("lint_document", lint_request);
+    check(lint != NULL && strstr(lint, "\"ok\":true") != NULL &&
+              strstr(lint, "\"findings\":[]") != NULL,
+          "lint_document reports the clean document", lint);
+    kaleidl_free(lint);
+
     /* The error path: an unknown op is a KALEIDL_ERROR envelope. */
     char *error = kaleidl_call("no_such_op", "{}");
     check(error != NULL, "unknown op returns a response", NULL);

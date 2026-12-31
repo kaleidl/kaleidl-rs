@@ -173,6 +173,27 @@ public final class Kaleidl {
         return call("lint", request(profile, null, null, null));
     }
 
+    /** The document lint findings of a content tree (no profile needed). */
+    public static String lintDocument(String document) {
+        if (document == null) {
+            throw new IllegalArgumentException("document is required");
+        }
+        return call("lint_document", "{\"document\":" + rawOrString(document) + "}");
+    }
+
+    /** Error-tolerant labeling of an LML profile's document with an optional label catalog. */
+    public static String labelReport(String profile, String document) {
+        return labelReport(profile, document, null);
+    }
+
+    /**
+     * Error-tolerant labeling: the labels that succeeded, their anchors and the per-element
+     * errors, for an LML profile's document with an optional label catalog JSON.
+     */
+    public static String labelReport(String profile, String document, String labelsJson) {
+        return call("label_report", request(profile, document, labelsJson, null));
+    }
+
     /** Validates an LML profile; a load failure is an error envelope. */
     public static String validate(String profile) {
         return call("validate", request(profile, null, null, null));
