@@ -17,6 +17,38 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   cgo and .NET P/Invoke bindings. The core adds
   `builtin_sequence_names()` for the `sequences` op, and CI gains the
   `c-abi`, Java, Go and `wasm32-wasip1` CLI jobs.
+- Anchors, document lint and error-tolerant labeling
+  (kaleidl/kaleidl-rs#136):
+  - Anchors: a `Labeller` accepts an optional `anchor` inline template
+    pattern rendered with the label-template bindings (`%n`, `%pn`, `%h`,
+    `%parent`, `self` = the element's rendered local label, `%target*`
+    and `{key}` tokens); an empty render assigns none. Anchors are unique
+    per document, assigned in plan order with collisions suffixed `-2`,
+    `-3`, ... `Label` gains `anchor: Option<String>`, `Label::manifest()`
+    adds `"anchor"`, `Result::anchors_by_element_id()` exposes them keyed
+    like `labels_by_element_id`, and `relabel` recomputes anchors so it
+    equals a fresh label. `anchor` round-trips LML/YAML, `to-lml`,
+    `compile`/`loadProfileCompiled` and `check_realization`.
+  - Document lint: `lint_document(&Element) -> Vec<DocumentFinding>`
+    reports `missing_element_id` (warning), `duplicate_element_id`,
+    `self_target` and `dangling_target` in depth-first pre-order (per
+    element in that order); the Precono profile gains the codes
+    `KALEIDL_MISSING_ELEMENT_ID`, `KALEIDL_DUPLICATE_ELEMENT_ID`,
+    `KALEIDL_SELF_TARGET`, `KALEIDL_DANGLING_TARGET` and the
+    `kaleidl.element` extension, with `document_lint_diagnostics` mapping
+    findings to diagnostics (SARIF through `diagnostics_sarif`).
+  - Error-tolerant labeling: `Engine::label_report(&tree)` returns
+    `LabelReport { result, errors }`; a planning failure yields an empty
+    result and one element-less error, otherwise each failing element is
+    recorded as a `LabelError { element, code, message }` and omitted
+    while the rest label normally (errors in document order; clean runs
+    equal `label()`). `LabelError::diagnostic()` carries the
+    `kaleidl.element` metadata.
+  - CLI: `kaleidl diff OLD_PROFILE NEW_PROFILE DOCUMENT [--format
+    text|json]` compares assignment, reference, hierarchical and anchor
+    per element id, and `kaleidl lint-document DOCUMENT [--format
+    text|json|sarif]` lints a content tree; `manifest` and
+    `label --format manifest` include `anchor`.
 
 ## [0.1.28] - 2026-12-30
 

@@ -2,18 +2,23 @@
 //! shared diagnostics-and-channels contract (precono.org) as API data.
 //!
 //! * [`profile`] is the `kaleidl` profile fragment — the diagnostic-code
-//!   dictionary, the declared `kaleidl.profile` channel and the
-//!   `kaleidl.instance` / `kaleidl.path` extensions, each with its data
-//!   classification — validated by [`precono::validate_profile`] and
-//!   aggregated by a host into a [`precono::Registry`].
+//!   dictionary (core failures, profile lint findings and document lint
+//!   findings), the declared `kaleidl.profile` channel and the
+//!   `kaleidl.instance` / `kaleidl.element` / `kaleidl.path` extensions,
+//!   each with its data classification — validated by
+//!   [`precono::validate_profile`] and aggregated by a host into a
+//!   [`precono::Registry`].
 //! * [`diagnostic_for`] / [`Error::diagnostic`] / [`LmlError::diagnostic`]
 //!   map a core failure to its `KALEIDL_*` [`precono::Diagnostic`];
 //!   [`Finding::diagnostic`] maps a [`lint`](crate::lint) finding and
 //!   attaches a validated [`precono::Fix`] where a machine-applicable
-//!   remediation exists. Every diagnostic and channel event carries a
-//!   [`precono::Classification`]: a message carrying the profile path
-//!   (`kaleidl.path`, or the `kaleidl.profile` channel) is `internal`,
-//!   everything else `public`.
+//!   remediation exists; [`LabelError::diagnostic`] maps an
+//!   error-tolerant run's per-element failure; and
+//!   [`document_lint_diagnostics`] maps
+//!   [`lint_document`](crate::lint_document) findings. Every diagnostic
+//!   and channel event carries a [`precono::Classification`]: a message
+//!   carrying the profile path (`kaleidl.path`, or the `kaleidl.profile`
+//!   channel) is `internal`, everything else `public`.
 //! * [`ChannelLogger`] emits [`precono::LogEvent`] values on the declared
 //!   channels only and filters them by the channel's declared minimum
 //!   level. A host installs a [`ChannelHandler`] with
@@ -30,7 +35,7 @@ use std::sync::{Arc, OnceLock, RwLock};
 use precono::{Applicability, Channel, Classification, Diagnostic, Fix, Level, LogEvent, Severity};
 use serde_json::{json, Map, Value};
 
-use crate::{Error, Finding, LmlError, Profile};
+use crate::{DocumentFinding, Error, Finding, LabelError, LmlError, Profile};
 
 /// The `source` value the library puts in diagnostics and channels.
 pub const SOURCE: &str = "kaleidl";
@@ -115,8 +120,24 @@ pub fn profile() -> &'static Value {
                     "More than one labeller shares the same model id.", "warning"),
                 "KALEIDL_SEQUENCE_SHADOWS_BUILTIN": code_entry(
                     "A profile sequence shadows a built-in MN 112 sequence.", "warning"),
+                "KALEIDL_MISSING_ELEMENT_ID": code_entry(
+                    "A content element has no id.", "warning"),
+                "KALEIDL_DUPLICATE_ELEMENT_ID": code_entry(
+                    "More than one content element shares the same id.", "error"),
+                "KALEIDL_SELF_TARGET": code_entry(
+                    "A content element targets itself.", "error"),
+                "KALEIDL_DANGLING_TARGET": code_entry(
+                    "A content element targets an unknown element id.", "error"),
             },
             "extensions": {
+                "kaleidl.element": {
+                    "type": "string",
+                    "description":
+                        "Content element id involved in the diagnostic, e.g. a document \
+                         lint finding's element.",
+                    "applies_to": ["Diagnostic"],
+                    "classification": PUBLIC_CLASSIFICATION.as_str(),
+                },
                 "kaleidl.instance": {
                     "type": "string",
                     "description":
@@ -184,18 +205,30 @@ fn diagnostic(
     Diagnostic::from_value(&value).expect("a Kaleidl diagnostic satisfies the Precono schema")
 }
 
+/// The `KALEIDL_*` code of a core failure: by error kind
+/// (`KALEIDL_PARSE_ERROR`, `KALEIDL_RESOLUTION_ERROR`,
+/// `KALEIDL_SEQUENCE_EXHAUSTED`; `KALEIDL_ERROR` otherwise).
+pub(crate) fn code_for_error(error: &Error) -> &'static str {
+    match error {
+        Error::Parse(_) => "KALEIDL_PARSE_ERROR",
+        Error::Resolution(_) => "KALEIDL_RESOLUTION_ERROR",
+        Error::SequenceExhausted(_) => "KALEIDL_SEQUENCE_EXHAUSTED",
+        Error::Other(_) => "KALEIDL_ERROR",
+    }
+}
+
 /// The [`precono::Diagnostic`] for a core failure: the code by error
 /// kind (`KALEIDL_PARSE_ERROR`, `KALEIDL_RESOLUTION_ERROR`,
 /// `KALEIDL_SEQUENCE_EXHAUSTED`; `KALEIDL_ERROR` otherwise), severity
 /// `error`, source `kaleidl`, and the error's message.
 pub fn diagnostic_for(error: &Error) -> Diagnostic {
-    let code = match error {
-        Error::Parse(_) => "KALEIDL_PARSE_ERROR",
-        Error::Resolution(_) => "KALEIDL_RESOLUTION_ERROR",
-        Error::SequenceExhausted(_) => "KALEIDL_SEQUENCE_EXHAUSTED",
-        Error::Other(_) => "KALEIDL_ERROR",
-    };
-    diagnostic(code, Severity::Error, error.to_string(), None, None)
+    diagnostic(
+        code_for_error(error),
+        Severity::Error,
+        error.to_string(),
+        None,
+        None,
+    )
 }
 
 /// The [`precono::Diagnostic`] for an LML loading failure:
@@ -222,6 +255,27 @@ impl LmlError {
     /// ([`diagnostic_for_lml`]).
     pub fn diagnostic(&self) -> Diagnostic {
         diagnostic_for_lml(self)
+    }
+}
+
+impl LabelError {
+    /// The per-element failure of an error-tolerant labeling run as a
+    /// [`precono::Diagnostic`] (kaleidl/kaleidl-rs#136): its `KALEIDL_*`
+    /// code, severity `error`, its message, and the element id carried
+    /// as the `kaleidl.element` extension attribute when it names one.
+    pub fn diagnostic(&self) -> Diagnostic {
+        let metadata = self.element.as_ref().map(|element| {
+            let mut metadata = Map::new();
+            metadata.insert("kaleidl.element".to_string(), json!(element));
+            metadata
+        });
+        diagnostic(
+            &self.code,
+            Severity::Error,
+            self.message.clone(),
+            metadata,
+            None,
+        )
     }
 }
 
@@ -321,6 +375,43 @@ pub fn lint_diagnostics(findings: &[Finding]) -> Vec<Diagnostic> {
 /// SDK's [`precono::to_sarif`].
 pub fn diagnostics_sarif(diagnostics: &[Diagnostic]) -> Value {
     precono::to_sarif(&json!({ "diagnostics": diagnostics }))
+}
+
+/// The document lint check code to the `KALEIDL_*` profile code
+/// (kaleidl/kaleidl-rs#136).
+const DOCUMENT_LINT_CODES: [(&str, &str); 4] = [
+    ("missing_element_id", "KALEIDL_MISSING_ELEMENT_ID"),
+    ("duplicate_element_id", "KALEIDL_DUPLICATE_ELEMENT_ID"),
+    ("self_target", "KALEIDL_SELF_TARGET"),
+    ("dangling_target", "KALEIDL_DANGLING_TARGET"),
+];
+
+/// The [`precono::Diagnostic`] for a document lint finding: the
+/// finding's check code mapped to its `KALEIDL_*` profile code, its
+/// severity and message, and its element id carried as the
+/// `kaleidl.element` extension attribute when it names one.
+pub fn document_lint_diagnostic(finding: &DocumentFinding) -> Diagnostic {
+    let code = DOCUMENT_LINT_CODES
+        .iter()
+        .find(|(finding_code, _)| *finding_code == finding.code)
+        .map(|(_, code)| *code)
+        .unwrap_or("KALEIDL_ERROR");
+    let severity = finding
+        .severity
+        .parse::<Severity>()
+        .unwrap_or(Severity::Error);
+    let metadata = finding.element.as_ref().map(|element| {
+        let mut metadata = Map::new();
+        metadata.insert("kaleidl.element".to_string(), json!(element));
+        metadata
+    });
+    diagnostic(code, severity, finding.message.clone(), metadata, None)
+}
+
+/// The [`precono::Diagnostic`] for every finding of a
+/// [`lint_document`](crate::lint_document) run.
+pub fn document_lint_diagnostics(findings: &[DocumentFinding]) -> Vec<Diagnostic> {
+    findings.iter().map(document_lint_diagnostic).collect()
 }
 
 /// The SARIF 2.1.0 document for every lint finding of `profile`,

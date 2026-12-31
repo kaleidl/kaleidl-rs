@@ -128,6 +128,7 @@ fn the_manifest_carries_every_label_record_in_document_order() {
         assert_eq!(
             keys,
             [
+                "anchor",
                 "assignment",
                 "hierarchical",
                 "labeller_id",
@@ -438,6 +439,7 @@ fn a_manual_result_records_labels_by_identity_and_omits_idless_elements() {
             position: Some(1),
             labeller_id: Some("clause_labeller".into()),
             content_element: Some("c1".into()),
+            anchor: None,
         },
     );
     assert_eq!(result.len(), 1);
@@ -466,6 +468,7 @@ fn a_manual_result_records_labels_by_identity_and_omits_idless_elements() {
             position: Some(1),
             labeller_id: None,
             content_element: None,
+            anchor: None,
         },
     );
     assert_eq!(result.len(), 2);
