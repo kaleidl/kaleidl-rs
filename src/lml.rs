@@ -19,7 +19,7 @@
 //! blocks (→ nested objects) and prose (trim the braces).
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::OnceLock;
 
 use parsanol::PargArtifact;
@@ -291,15 +291,17 @@ fn lml_module_from_tree(tree: &Value) -> Result<LmlModule, LmlError> {
 }
 
 /// Map a parsanol `lml` parse tree to the Profile the engine consumes.
-/// The tree is one LML source without a file path: an `import` in it is
-/// an error (only the file loaders resolve imports — use
-/// [`load_lml_file`] or [`load_lml_with_base`]).
+/// The tree is one LML source without a base path: an `import` in it is
+/// an error (only the module loaders resolve imports — use
+/// [`load_lml_file`], [`load_lml_with_base`] or
+/// [`load_lml_with_imports`]).
 pub fn profile_from_lml_tree(tree: &Value) -> Result<Profile, LmlError> {
     let module = lml_module_from_tree(tree)?;
     if let Some(import) = module.imports.first() {
         return Err(LmlError::parse(format!(
             "LML import {import:?} requires a base path: load the profile from a file \
-             (load_lml_file) or pass its directory (load_lml_with_base)"
+             (load_lml_file), pass its directory (load_lml_with_base) or supply the \
+             imported sources (load_lml_with_imports)"
         )));
     }
     if let Some(decl) = module.instances.iter().find(|decl| decl.override_) {
@@ -431,17 +433,35 @@ pub fn load_lml(source: &str) -> Result<Profile, LmlError> {
     profile_from_lml_tree(&tree)
 }
 
+/// One module resolved for composition: the identity used for cycle and
+/// diamond bookkeeping, the display path its origins and errors name,
+/// and the LML source text.
+struct LmlModuleSource {
+    identity: String,
+    display: String,
+    source: String,
+}
+
+/// Resolves a module's `import "path"` directives to their sources — the
+/// filesystem for [`load_lml_file_with_imports`] (kaleidl/kaleidl-rs#87),
+/// the caller's in-memory file map for [`load_lml_with_imports`]
+/// (kaleidl/kaleidl-rs#154).
+trait LmlImportResolver {
+    /// Resolves `import` as declared in the module `from` (its identity).
+    fn resolve(&mut self, from: &str, import: &str) -> Result<LmlModuleSource, LmlError>;
+}
+
 /// The loader state while an LML profile's imports compose
 /// (kaleidl/kaleidl-rs#87): the instance list so far, each entry's
-/// declaring file, the modules already merged (diamond imports load
+/// declaring module, the modules already merged (diamond imports load
 /// once) and the stack being loaded (cycle detection).
 struct LmlLoader {
     instances: Vec<Instance>,
     origins: Vec<String>,
     index: HashMap<String, usize>,
     composed: Vec<String>,
-    loaded: HashSet<PathBuf>,
-    stack: Vec<PathBuf>,
+    loaded: HashSet<String>,
+    stack: Vec<(String, String)>,
 }
 
 impl LmlLoader {
@@ -456,49 +476,50 @@ impl LmlLoader {
         }
     }
 
-    fn load_file(&mut self, path: &Path) -> Result<(), LmlError> {
-        let canonical = std::fs::canonicalize(path)
-            .map_err(|err| LmlError::parse(format!("cannot read {}: {err}", path.display())))?;
-        if self.stack.contains(&canonical) {
+    /// Loads the module `identity` (displayed as `display`): depth-first
+    /// through its imports in file order, then merged after them. A
+    /// module already being loaded is a cycle; one already composed (a
+    /// diamond) loads once.
+    fn load(
+        &mut self,
+        identity: &str,
+        display: &str,
+        source: &str,
+        resolver: &mut dyn LmlImportResolver,
+    ) -> Result<(), LmlError> {
+        if self.stack.iter().any(|(id, _)| id == identity) {
             let mut chain: Vec<String> = self
                 .stack
                 .iter()
-                .map(|entry| entry.display().to_string())
+                .map(|(_, module_display)| module_display.clone())
                 .collect();
-            chain.push(canonical.display().to_string());
+            chain.push(display.to_string());
             return Err(LmlError::parse(format!(
                 "LML import cycle: {}",
                 chain.join(" -> ")
             )));
         }
-        if self.loaded.contains(&canonical) {
+        if self.loaded.contains(identity) {
             return Ok(());
         }
-        let source = std::fs::read_to_string(&canonical).map_err(|err| {
-            LmlError::parse(format!("cannot read {}: {err}", canonical.display()))
-        })?;
-        let tree = parse_lml_shape(&source)?;
+        let tree = parse_lml_shape(source)?;
         let module = lml_module_from_tree(&tree)?;
-        let dir = canonical
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_default();
-        self.stack.push(canonical.clone());
+        self.stack.push((identity.to_string(), display.to_string()));
         for import in &module.imports {
-            self.load_file(&dir.join(import))?;
+            let child = resolver.resolve(identity, import)?;
+            self.load(&child.identity, &child.display, &child.source, resolver)?;
         }
         self.stack.pop();
-        let display = canonical.display().to_string();
-        self.merge(&module, &display)?;
-        self.loaded.insert(canonical);
-        self.composed.push(display);
+        self.merge(&module, display)?;
+        self.loaded.insert(identity.to_string());
+        self.composed.push(display.to_string());
         Ok(())
     }
 
     /// Merges a module's own instances into the composition: an
     /// `override` replaces the same-named instance at its position (the
-    /// instance type must not change); an undeclared name without
-    /// `override` is a duplicate-instance error naming both files.
+    /// instance type must not change); a duplicate name without
+    /// `override` is an error naming both modules.
     fn merge(&mut self, module: &LmlModule, origin: &str) -> Result<(), LmlError> {
         for decl in &module.instances {
             let name = decl.instance.name.as_str();
@@ -534,6 +555,42 @@ impl LmlLoader {
     }
 }
 
+/// The filesystem resolver: each import resolves relative to the
+/// importing file's directory.
+struct FileImportResolver;
+
+impl LmlImportResolver for FileImportResolver {
+    fn resolve(&mut self, from: &str, import: &str) -> Result<LmlModuleSource, LmlError> {
+        let directory = Path::new(from).parent().unwrap_or_else(|| Path::new(""));
+        let path = directory.join(import);
+        let canonical = std::fs::canonicalize(&path)
+            .map_err(|err| LmlError::parse(format!("cannot read {}: {err}", path.display())))?;
+        let display = canonical.display().to_string();
+        let source = std::fs::read_to_string(&canonical).map_err(|err| {
+            LmlError::parse(format!("cannot read {}: {err}", canonical.display()))
+        })?;
+        Ok(LmlModuleSource {
+            identity: display.clone(),
+            display,
+            source,
+        })
+    }
+}
+
+/// Loads one filesystem module into the composition.
+fn load_file_into(
+    loader: &mut LmlLoader,
+    resolver: &mut FileImportResolver,
+    path: &Path,
+) -> Result<(), LmlError> {
+    let canonical = std::fs::canonicalize(path)
+        .map_err(|err| LmlError::parse(format!("cannot read {}: {err}", path.display())))?;
+    let display = canonical.display().to_string();
+    let source = std::fs::read_to_string(&canonical)
+        .map_err(|err| LmlError::parse(format!("cannot read {}: {err}", canonical.display())))?;
+    loader.load(&display, &display, &source, resolver)
+}
+
 /// Parse an LML profile file into a Profile. Its `import "path"`
 /// directives resolve relative to the file's directory
 /// (kaleidl/kaleidl-rs#87): imported instances come first in import
@@ -547,7 +604,8 @@ pub fn load_lml_file(path: &str) -> Result<Profile, LmlError> {
 /// (imported files before the importing file; the root file last).
 pub fn load_lml_file_with_imports(path: &str) -> Result<(Profile, Vec<String>), LmlError> {
     let mut loader = LmlLoader::new();
-    loader.load_file(Path::new(path))?;
+    let mut resolver = FileImportResolver;
+    load_file_into(&mut loader, &mut resolver, Path::new(path))?;
     validate_lml_instances(&loader.instances)?;
     Ok((
         Profile {
@@ -564,11 +622,251 @@ pub fn load_lml_with_base(source: &str, base_path: &str) -> Result<Profile, LmlE
     let tree = parse_lml_shape(source)?;
     let module = lml_module_from_tree(&tree)?;
     let mut loader = LmlLoader::new();
+    let mut resolver = FileImportResolver;
     let base = Path::new(base_path);
     for import in &module.imports {
-        loader.load_file(&base.join(import))?;
+        load_file_into(&mut loader, &mut resolver, &base.join(import))?;
     }
     loader.merge(&module, "<source>")?;
+    validate_lml_instances(&loader.instances)?;
+    Ok(Profile {
+        instances: loader.instances,
+    })
+}
+
+/// A normalized virtual base directory for the in-memory module loader
+/// (kaleidl/kaleidl-rs#154): the `base_path` the caller supplied, with
+/// `.` and `..` components collapsed lexically.
+struct BasePath {
+    absolute: bool,
+    components: Vec<String>,
+}
+
+impl BasePath {
+    fn parse(base_path: &str) -> Result<Self, LmlError> {
+        let trimmed = base_path.trim();
+        let absolute = trimmed.starts_with('/');
+        let mut components: Vec<String> = Vec::new();
+        for part in trimmed.split('/') {
+            match part {
+                "" | "." => {}
+                ".." => {
+                    if components.pop().is_none() {
+                        return Err(LmlError::parse(format!(
+                            "LML import base path {base_path:?} escapes the virtual root"
+                        )));
+                    }
+                }
+                other => components.push(other.to_string()),
+            }
+        }
+        Ok(BasePath {
+            absolute,
+            components,
+        })
+    }
+
+    /// The base directory as displayed in errors: `.` for the entry
+    /// file's own directory, `/` for the root, the normalized path
+    /// otherwise.
+    fn display(&self) -> String {
+        if self.components.is_empty() {
+            if self.absolute {
+                "/".to_string()
+            } else {
+                ".".to_string()
+            }
+        } else {
+            format!(
+                "{}{}",
+                if self.absolute { "/" } else { "" },
+                self.components.join("/")
+            )
+        }
+    }
+
+    /// The virtual path of a relative path under this base.
+    fn virtual_display(&self, relative: &str) -> String {
+        if self.components.is_empty() {
+            format!("{}{relative}", if self.absolute { "/" } else { "" })
+        } else {
+            format!("{}/{relative}", self.display())
+        }
+    }
+
+    /// The path relative to the base for the normalized virtual path
+    /// `target`, or None when `target` lies outside the base directory.
+    fn within(&self, target: &[String]) -> Option<String> {
+        if target.len() < self.components.len()
+            || target.iter().zip(&self.components).any(|(a, b)| a != b)
+        {
+            return None;
+        }
+        Some(target[self.components.len()..].join("/"))
+    }
+}
+
+/// Lexically normalize a relative POSIX path: collapse `.` and `..`
+/// components. Returns None for an absolute path or one climbing above
+/// its root.
+fn normalize_relative(path: &str) -> Option<Vec<String>> {
+    if path.starts_with('/') {
+        return None;
+    }
+    let mut components: Vec<String> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                components.pop()?;
+            }
+            other => components.push(other.to_string()),
+        }
+    }
+    Some(components)
+}
+
+/// The in-memory module resolver: the caller's file map keyed by the
+/// normalized path relative to the base directory, each entry carrying
+/// its virtual display path and source text.
+struct MemoryImportResolver {
+    base: BasePath,
+    files: HashMap<String, (String, String)>,
+}
+
+impl MemoryImportResolver {
+    /// Builds the lookup from the caller's file map: every key must be a
+    /// relative POSIX path inside the base directory. A key is taken
+    /// relative to `base_path`, or — when it already carries the
+    /// `base_path` prefix — as a virtual path in the same namespace;
+    /// both spellings name the same file.
+    fn new(base: BasePath, files: &HashMap<String, String>) -> Result<Self, LmlError> {
+        let mut entries: HashMap<String, (String, String)> = HashMap::new();
+        for (path, source) in files {
+            if path.starts_with('/') {
+                return Err(LmlError::parse(format!(
+                    "import map path {path:?}: absolute paths are not allowed"
+                )));
+            }
+            let Some(components) = normalize_relative(path) else {
+                return Err(LmlError::parse(format!(
+                    "import map path {path:?} escapes the base directory {:?}",
+                    base.display()
+                )));
+            };
+            let relative_components: Vec<String> =
+                if !base.components.is_empty() && components.starts_with(&base.components) {
+                    components[base.components.len()..].to_vec()
+                } else {
+                    components
+                };
+            if relative_components.is_empty() {
+                return Err(LmlError::parse(format!(
+                    "import map path {path:?} names the base directory itself"
+                )));
+            }
+            let relative = relative_components.join("/");
+            let display = base.virtual_display(&relative);
+            if entries
+                .insert(relative.clone(), (display, source.clone()))
+                .is_some()
+            {
+                return Err(LmlError::parse(format!(
+                    "import map path {path:?} duplicates the entry {relative:?}"
+                )));
+            }
+        }
+        Ok(MemoryImportResolver {
+            base,
+            files: entries,
+        })
+    }
+
+    /// The module display path named in a resolve error: the importing
+    /// module's virtual path, or `<source>` for the entry source.
+    fn importer_display(&self, from: &str) -> String {
+        if from.is_empty() {
+            "<source>".to_string()
+        } else {
+            self.base.virtual_display(from)
+        }
+    }
+}
+
+impl LmlImportResolver for MemoryImportResolver {
+    fn resolve(&mut self, from: &str, import: &str) -> Result<LmlModuleSource, LmlError> {
+        if import.starts_with('/') {
+            return Err(LmlError::parse(format!(
+                "LML import {import:?}: absolute import paths are not allowed"
+            )));
+        }
+        // The virtual path of the imported module: the importing module's
+        // directory (the base directory for the entry source) followed by
+        // the import's components, normalized lexically.
+        let mut target = self.base.components.clone();
+        if !from.is_empty() {
+            let mut directory: Vec<&str> = from.split('/').collect();
+            directory.pop();
+            target.extend(directory.into_iter().map(str::to_string));
+        }
+        let escapes = || {
+            LmlError::parse(format!(
+                "LML import {import:?} from {}: path escapes the base directory {:?}",
+                self.importer_display(from),
+                self.base.display()
+            ))
+        };
+        for part in import.split('/') {
+            match part {
+                "" | "." => {}
+                ".." => {
+                    if target.pop().is_none() {
+                        return Err(escapes());
+                    }
+                }
+                other => target.push(other.to_string()),
+            }
+        }
+        let Some(key) = self.base.within(&target) else {
+            return Err(escapes());
+        };
+        match self.files.get(&key) {
+            Some((display, source)) => Ok(LmlModuleSource {
+                identity: key,
+                display: display.clone(),
+                source: source.clone(),
+            }),
+            None => Err(LmlError::parse(format!(
+                "LML import {import:?}: no such file {:?} in the import map",
+                self.base.virtual_display(&key)
+            ))),
+        }
+    }
+}
+
+/// Parse LML source whose `import "path"` directives resolve against a
+/// caller-supplied in-memory file map (kaleidl/kaleidl-rs#154) — the
+/// virtual-filesystem form of [`load_lml_with_base`] and
+/// [`load_lml_file_with_imports`].
+///
+/// `files` maps POSIX-style paths relative to `base_path` to LML source
+/// text (e.g. `{"base.lml": "…", "sub/x.lml": "…"}`); `base_path` is
+/// the virtual directory of the entry `source` — `"."` when the keys
+/// are relative to the entry file's directory. Imports resolve relative
+/// to the importing file's directory, depth-first in file order,
+/// normalized lexically; a diamond loads once, a cycle is an error, and
+/// an `override` replaces the same-named instance in place (the
+/// instance type must not change). A missing path, an absolute path or
+/// a path escaping `base_path` is an error.
+pub fn load_lml_with_imports(
+    source: &str,
+    base_path: &str,
+    files: &HashMap<String, String>,
+) -> Result<Profile, LmlError> {
+    let base = BasePath::parse(base_path)?;
+    let mut resolver = MemoryImportResolver::new(base, files)?;
+    let mut loader = LmlLoader::new();
+    loader.load("", "<source>", source, &mut resolver)?;
     validate_lml_instances(&loader.instances)?;
     Ok(Profile {
         instances: loader.instances,
@@ -696,6 +994,7 @@ pub fn profile_to_lml(profile: &Profile) -> Result<String, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     #[test]
     fn the_vendored_artifact_verifies_against_its_seal() {
@@ -986,5 +1285,212 @@ mod tests {
         let dir = scratch_dir("import-missing");
         let err = load_lml_with_base("import \"absent.lml\"\n", dir.to_str().unwrap()).unwrap_err();
         assert!(err.message().contains("absent.lml"), "{}", err.message());
+    }
+
+    fn memory_files(entries: &[(&str, &str)]) -> HashMap<String, String> {
+        entries
+            .iter()
+            .map(|(path, source)| (path.to_string(), source.to_string()))
+            .collect()
+    }
+
+    fn instance_names(profile: &Profile) -> Vec<&str> {
+        profile
+            .instances
+            .iter()
+            .map(|instance| instance.name.as_str())
+            .collect()
+    }
+
+    const OVERRIDE_CHILD_LML: &str = "import \"base.lml\"\n\n\
+        override LabelTemplate \"T\" {\n  pattern = \"U%n\"\n}\n\n\
+        LabelTemplate \"U\" {\n  pattern = \"U%n\"\n}\n";
+
+    #[test]
+    fn an_in_memory_import_composes_like_the_file_loader() {
+        let files = memory_files(&[("base.lml", BASE_LML)]);
+        let profile = load_lml_with_imports(OVERRIDE_CHILD_LML, ".", &files).unwrap();
+        assert_eq!(instance_names(&profile), vec!["C", "T", "L", "U"]);
+        assert_eq!(profile.instances[1].prop_str("pattern"), Some("U%n"));
+
+        let dir = scratch_dir("memory-equivalence");
+        std::fs::write(dir.join("base.lml"), BASE_LML).unwrap();
+        std::fs::write(dir.join("child.lml"), OVERRIDE_CHILD_LML).unwrap();
+        let from_files =
+            load_lml_file_with_imports(dir.join("child.lml").to_str().unwrap()).unwrap();
+        let from_base = load_lml_with_base(OVERRIDE_CHILD_LML, dir.to_str().unwrap()).unwrap();
+        assert_eq!(profile, from_files.0);
+        assert_eq!(profile, from_base);
+        assert_eq!(from_files.1.len(), 2);
+        // The composed profile equals the flattened LML round trip.
+        let flat = profile_to_lml(&profile).unwrap();
+        assert_eq!(load_lml(&flat).unwrap(), profile);
+    }
+
+    #[test]
+    fn in_memory_imports_resolve_nested_directories() {
+        let extra = "import \"../base.lml\"\n\nLabelTemplate \"X\" {\n  pattern = \"X%n\"\n}\n";
+        let files = memory_files(&[("base.lml", BASE_LML), ("sub/extra.lml", extra)]);
+        let entry = "import \"sub/extra.lml\"\n";
+        let profile = load_lml_with_imports(entry, ".", &files).unwrap();
+        assert_eq!(instance_names(&profile), vec!["C", "T", "L", "X"]);
+
+        // The same map works with a non-"." base path, whether the keys
+        // are relative to the base directory or carry its prefix.
+        for keys in [
+            memory_files(&[("base.lml", BASE_LML), ("sub/extra.lml", extra)]),
+            memory_files(&[
+                ("profiles/modules/base.lml", BASE_LML),
+                ("profiles/modules/sub/extra.lml", extra),
+            ]),
+        ] {
+            let rooted = load_lml_with_imports(entry, "profiles/modules", &keys).unwrap();
+            assert_eq!(rooted, profile);
+        }
+
+        // A sibling directory import resolves inside the base directory.
+        let sibling = "import \"leaf.lml\"\n";
+        let files = memory_files(&[
+            (
+                "sub/leaf.lml",
+                "LabelTemplate \"Leaf\" {\n  pattern = \"%n\"\n}\n",
+            ),
+            ("sub/child.lml", sibling),
+        ]);
+        let profile = load_lml_with_imports("import \"sub/child.lml\"\n", ".", &files).unwrap();
+        assert_eq!(instance_names(&profile), vec!["Leaf"]);
+    }
+
+    #[test]
+    fn an_in_memory_diamond_import_loads_once() {
+        let files = memory_files(&[
+            ("base.lml", BASE_LML),
+            ("b.lml", "import \"base.lml\"\n"),
+            ("c.lml", "import \"base.lml\"\n"),
+        ]);
+        let profile =
+            load_lml_with_imports("import \"b.lml\"\nimport \"c.lml\"\n", ".", &files).unwrap();
+        assert_eq!(instance_names(&profile), vec!["C", "T", "L"]);
+    }
+
+    #[test]
+    fn in_memory_override_errors_mirror_the_file_loader() {
+        let base = memory_files(&[("base.lml", BASE_LML)]);
+        // Override of an unknown instance.
+        let err = load_lml_with_imports(
+            "import \"base.lml\"\n\noverride LabelTemplate \"Nope\" {\n  pattern = \"%n\"\n}\n",
+            ".",
+            &base,
+        )
+        .unwrap_err();
+        assert!(
+            err.message().contains("override of instance"),
+            "{}",
+            err.message()
+        );
+        // Override that changes the instance type.
+        let err = load_lml_with_imports(
+            "import \"base.lml\"\n\noverride LabelStyle \"L\" {\n  name = \"S\"\n}\n",
+            ".",
+            &base,
+        )
+        .unwrap_err();
+        assert!(
+            err.message().contains("changes its type"),
+            "{}",
+            err.message()
+        );
+        // A duplicate name across modules is refused without `override`.
+        let err = load_lml_with_imports(
+            "import \"base.lml\"\n\nLabelStyle \"L\" {\n  name = \"S\"\n}\n",
+            ".",
+            &base,
+        )
+        .unwrap_err();
+        assert!(
+            err.message().contains("duplicate instance name"),
+            "{}",
+            err.message()
+        );
+    }
+
+    #[test]
+    fn in_memory_modules_reject_cycles_missing_absolute_and_escaping_paths() {
+        // A cycle names the chain.
+        let cyclic = memory_files(&[
+            ("a.lml", "import \"b.lml\"\n"),
+            ("b.lml", "import \"a.lml\"\n"),
+        ]);
+        let err = load_lml_with_imports("import \"a.lml\"\n", ".", &cyclic).unwrap_err();
+        assert!(err.message().contains("import cycle"), "{}", err.message());
+        assert!(err.message().contains("a.lml"), "{}", err.message());
+
+        // A missing file names the import and the resolved virtual path.
+        let err =
+            load_lml_with_imports("import \"absent.lml\"\n", ".", &HashMap::new()).unwrap_err();
+        assert!(err.message().contains("absent.lml"), "{}", err.message());
+        assert!(err.message().contains("import map"), "{}", err.message());
+
+        // An absolute import is refused.
+        let base = memory_files(&[("base.lml", BASE_LML)]);
+        let err = load_lml_with_imports("import \"/base.lml\"\n", ".", &base).unwrap_err();
+        assert!(err.message().contains("absolute"), "{}", err.message());
+
+        // An import escaping the base directory is refused, from the entry
+        // source and from an imported module.
+        let err = load_lml_with_imports("import \"../base.lml\"\n", ".", &base).unwrap_err();
+        assert!(
+            err.message().contains("escapes the base directory"),
+            "{}",
+            err.message()
+        );
+        // `..` from a subdirectory returns to the base directory, which is
+        // still inside it; one more step climbs out and is refused.
+        let outside = "import \"../../base.lml\"\n";
+        let nested = memory_files(&[("sub/x.lml", outside)]);
+        let err = load_lml_with_imports("import \"sub/x.lml\"\n", ".", &nested).unwrap_err();
+        assert!(
+            err.message().contains("escapes the base directory"),
+            "{}",
+            err.message()
+        );
+        let err = load_lml_with_imports(
+            "import \"sub/x.lml\"\n",
+            "profiles/modules",
+            &memory_files(&[("sub/x.lml", "import \"../../base.lml\"\n")]),
+        )
+        .unwrap_err();
+        assert!(
+            err.message().contains("escapes the base directory"),
+            "{}",
+            err.message()
+        );
+
+        // The map's own keys must be relative paths inside the base.
+        let absolute_key = memory_files(&[("/base.lml", BASE_LML)]);
+        assert!(load_lml_with_imports("", ".", &absolute_key).is_err());
+        let escaping_key = memory_files(&[("../base.lml", BASE_LML)]);
+        assert!(load_lml_with_imports("", ".", &escaping_key).is_err());
+        let duplicated = memory_files(&[
+            ("base.lml", BASE_LML),
+            ("profiles/modules/base.lml", BASE_LML),
+        ]);
+        let err = load_lml_with_imports("", "profiles/modules", &duplicated).unwrap_err();
+        assert!(err.message().contains("duplicates"), "{}", err.message());
+        let err = load_lml_with_imports("", "../outside", &base).unwrap_err();
+        assert!(err.message().contains("base path"), "{}", err.message());
+    }
+
+    #[test]
+    fn the_in_memory_loader_matches_the_modules_vector() {
+        let dir = format!("{}/vectors/profiles/modules", env!("CARGO_MANIFEST_DIR"));
+        let base = std::fs::read_to_string(format!("{dir}/base.lml")).unwrap();
+        let child = std::fs::read_to_string(format!("{dir}/child.lml")).unwrap();
+        let flat = std::fs::read_to_string(format!("{dir}/child.flat.lml")).unwrap();
+        let files = memory_files(&[("base.lml", &base), ("child.lml", &child)]);
+        let profile = load_lml_with_imports(&child, ".", &files).unwrap();
+        let from_file = load_lml_file(&format!("{dir}/child.lml")).unwrap();
+        assert_eq!(profile, from_file);
+        assert_eq!(profile, load_lml(&flat).unwrap());
     }
 }

@@ -16,10 +16,15 @@
 //! lookups, and `Element` completeness (`definition`, `add_child`,
 //! depth-first iteration).
 
+pub mod catalogue;
 pub mod diagnostics;
 pub mod lint;
 pub mod lml;
 
+pub use catalogue::{
+    convention, conventions, flavor, flavors, parse_conventions, parse_flavors, Convention, Flavor,
+    CONVENTIONS_JSON, CONVENTIONS_SCHEMA, FLAVORS_JSON, FLAVORS_SCHEMA,
+};
 pub use diagnostics::{
     channel_handler, clear_channel_handler, diagnostic_for, diagnostic_for_finding,
     diagnostic_for_lml, diagnostics_sarif, document_lint_diagnostics, lint_diagnostics, lint_sarif,
@@ -28,8 +33,9 @@ pub use diagnostics::{
 pub use diagnostics::{channels as precono_channels, profile as precono_profile};
 pub use lint::{lint, lint_document, DocumentFinding, Finding};
 pub use lml::{
-    load_lml, load_lml_file, load_lml_file_with_imports, load_lml_with_base, profile_from_lml_tree,
-    profile_to_lml, write_instance, LmlError, LML_ARTIFACT, LML_ARTIFACT_CHECKSUM,
+    load_lml, load_lml_file, load_lml_file_with_imports, load_lml_with_base, load_lml_with_imports,
+    profile_from_lml_tree, profile_to_lml, write_instance, LmlError, LML_ARTIFACT,
+    LML_ARTIFACT_CHECKSUM,
 };
 
 use serde::{Deserialize, Serialize};

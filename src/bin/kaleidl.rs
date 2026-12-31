@@ -11,9 +11,11 @@
 //! every label's provenance; `relabel` runs the incremental-relabel
 //! check; `diff` compares the labels and anchors two profiles give the
 //! same document; `lint-document` lints the content tree without a
-//! profile; `profile list` lists the convention or Metanorma flavor
-//! profile catalogue and `init` writes a convention or flavor profile's
-//! source; `version` prints the core version.
+//! profile; `label-report` labels error-tolerantly — the elements that
+//! rendered plus every per-element error; `profile list` lists the
+//! convention or Metanorma flavor profile catalogue and `init` writes a
+//! convention or flavor profile's source; `version` prints the core
+//! version.
 //!
 //! No new dependencies: arguments parse with `std::env` like the other
 //! bins. A profile path ending in `.yaml` or `.yml` parses as YAML,
@@ -25,7 +27,6 @@
 use std::collections::{HashMap, HashSet};
 
 use kaleidl::{Element, Engine, Finding, Label, Profile, Result as LabelResult, Session};
-use serde::Deserialize;
 use serde_json::{Map, Value};
 
 /// The version of the core crate — both the CLI and the engine, so
@@ -81,6 +82,15 @@ const USAGE: &str = concat!(
     "      lint the content tree without a profile: missing or duplicate\n",
     "      element ids, self and dangling targets; text prints one finding\n",
     "      per line (code, severity, element, message)\n",
+    "  label-report [--catalog FILE] [--compiled] [--format json|text] PROFILE DOCUMENT\n",
+    "      error-tolerant labeling: never aborts on a failing element;\n",
+    "      prints the labels and anchors of the elements that rendered and\n",
+    "      the per-element errors, in document order; --format json (the\n",
+    "      default) prints the {labels, anchors, errors} report as pretty\n",
+    "      JSON, --format text one tab-separated line per labeled element\n",
+    "      (label, id, assignment, reference, anchor) then one per error\n",
+    "      (error, element, code, message); exits 0 even when the report\n",
+    "      carries errors\n",
     "  profile list [--conventions|--flavors] [--json]\n",
     "      list a profile catalogue: the convention profiles by default\n",
     "      (--conventions), or the Metanorma flavor profiles (--flavors);\n",
@@ -114,6 +124,7 @@ const DIFF_USAGE: &str =
     "usage: kaleidl diff [--format text|json] OLD_PROFILE NEW_PROFILE DOCUMENT";
 const LINT_DOCUMENT_USAGE: &str =
     "usage: kaleidl lint-document [--format text|json|sarif] DOCUMENT";
+const LABEL_REPORT_USAGE: &str = "usage: kaleidl label-report [--catalog FILE] [--compiled] [--format json|text] PROFILE DOCUMENT";
 const PROFILE_USAGE: &str = "usage: kaleidl profile list [--conventions|--flavors] [--json]";
 const INIT_USAGE: &str = "usage: kaleidl init <convention> [--format lml|yaml] [--out FILE]\n       kaleidl init --flavor <id> [--format lml|yaml] [--out FILE]";
 
@@ -171,6 +182,7 @@ fn run(args: &[String]) -> std::result::Result<i32, Failure> {
         "relabel" => cmd_relabel(rest),
         "diff" => cmd_diff(rest),
         "lint-document" => cmd_lint_document(rest),
+        "label-report" => cmd_label_report(rest),
         "profile" => cmd_profile(rest),
         "init" => cmd_init(rest),
         "version" | "--version" | "-v" => cmd_version(),
@@ -1157,94 +1169,89 @@ fn cmd_lint_document(args: &[String]) -> std::result::Result<i32, Failure> {
 }
 
 // ---------------------------------------------------------------------------
+// label-report (kaleidl/kaleidl-rs#156): the error-tolerant labeling
+// report — the labels and anchors of the elements that rendered and the
+// per-element errors, never aborting the run.
+
+fn cmd_label_report(args: &[String]) -> std::result::Result<i32, Failure> {
+    let parsed = InputArgs::parse(args, &["--catalog", "--compiled", "--format"])?;
+    if parsed.help {
+        println!("{LABEL_REPORT_USAGE}");
+        return Ok(0);
+    }
+    let format = parsed.format_or(&["json", "text"], "json")?;
+    let (profile_path, document_path) = parsed.pair(LABEL_REPORT_USAGE)?;
+    let profile = load_profile_arg(profile_path, parsed.compiled)?;
+    let document = read_json(document_path)?;
+    let root = document_root(&document);
+    let catalog = read_catalog(parsed.catalog.as_deref())?;
+    let tree = parse_element(root)?;
+    let mut engine = Engine::new(profile, catalog).map_err(|err| fail(err.to_string()))?;
+    let report = engine.label_report(&tree);
+    let labels_by_id = report.result.labels_by_element_id();
+    let anchors_by_id = report.result.anchors_by_element_id();
+    // Document order, the same rule as `label`: an id keeps its first
+    // position and takes the last label; anchors accompany their labeled
+    // element when it rendered one.
+    let mut labels: Vec<(String, Label)> = Vec::new();
+    let mut anchor_map = Map::new();
+    let mut seen: HashSet<&str> = HashSet::new();
+    for element in tree.iter() {
+        if element.id.is_empty() || !seen.insert(element.id.as_str()) {
+            continue;
+        }
+        if let Some(label) = labels_by_id.get(&element.id) {
+            labels.push((element.id.clone(), label.clone()));
+            if let Some(anchor) = anchors_by_id.get(&element.id) {
+                anchor_map.insert(element.id.clone(), Value::String(anchor.clone()));
+            }
+        }
+    }
+    match format.as_str() {
+        "text" => {
+            for (id, label) in &labels {
+                println!(
+                    "label\t{id}\t{}\t{}\t{}",
+                    label.value,
+                    label.reference,
+                    label.anchor.as_deref().unwrap_or("")
+                );
+            }
+            for error in &report.errors {
+                println!(
+                    "error\t{}\t{}\t{}",
+                    error.element.as_deref().unwrap_or(""),
+                    error.code,
+                    error.message
+                );
+            }
+        }
+        _ => {
+            let mut label_map = Map::new();
+            for (id, label) in &labels {
+                label_map.insert(id.clone(), forms(label));
+            }
+            let errors: Vec<Value> = report
+                .errors
+                .iter()
+                .map(kaleidl::LabelError::to_json)
+                .collect();
+            let out = serde_json::json!({
+                "labels": Value::Object(label_map),
+                "anchors": Value::Object(anchor_map),
+                "errors": Value::Array(errors),
+            });
+            let text = serde_json::to_string_pretty(&out).map_err(|err| fail(err.to_string()))?;
+            println!("{text}");
+        }
+    }
+    Ok(0)
+}
+
+// ---------------------------------------------------------------------------
 // profile list / init (kaleidl/kaleidl-rs#139): the convention profile
-// library from kaleidl/kaleidl-testsuite.
-
-/// The convention profile catalogue (kaleidl/kaleidl-testsuite#121),
-/// vendored verbatim from kaleidl/kaleidl-testsuite
-/// `data/conventions.json`: the `kaleidl-conventions/1` schema with the
-/// seven convention profiles, each carrying its `id`, `title`,
-/// `description` and its LML source and YAML realization.
-///
-/// Provenance: https://github.com/kaleidl/kaleidl-testsuite/blob/main/data/conventions.json
-const CONVENTIONS_JSON: &str = include_str!("../conventions.json");
-
-/// The schema tag the vendored convention catalogue declares.
-const CONVENTIONS_SCHEMA: &str = "kaleidl-conventions/1";
-
-/// One convention profile of the catalogue.
-#[derive(Deserialize)]
-struct Convention {
-    id: String,
-    title: String,
-    description: String,
-    lml: String,
-    yaml: String,
-}
-
-/// The `kaleidl-conventions/1` catalogue envelope.
-#[derive(Deserialize)]
-struct ConventionCatalogue {
-    schema: String,
-    conventions: Vec<Convention>,
-}
-
-/// The Metanorma flavor profile catalogue (kaleidl/kaleidl-testsuite#133),
-/// vendored verbatim from kaleidl/kaleidl-testsuite `data/flavors.json`:
-/// the `kaleidl-flavors/1` schema with the 36 real Metanorma flavor
-/// profiles, each carrying its `id`, `title`, `description` and its LML
-/// source and YAML realization.
-///
-/// Provenance: https://github.com/kaleidl/kaleidl-testsuite/blob/main/data/flavors.json
-const FLAVORS_JSON: &str = include_str!("../flavors.json");
-
-/// The schema tag the vendored flavor catalogue declares.
-const FLAVORS_SCHEMA: &str = "kaleidl-flavors/1";
-
-/// One Metanorma flavor profile of the catalogue.
-#[derive(Deserialize)]
-struct Flavor {
-    id: String,
-    title: String,
-    description: String,
-    lml: String,
-    yaml: String,
-}
-
-/// The `kaleidl-flavors/1` catalogue envelope.
-#[derive(Deserialize)]
-struct FlavorCatalogue {
-    schema: String,
-    flavors: Vec<Flavor>,
-}
-
-/// Parses the embedded flavor catalogue, refusing a schema other than
-/// `kaleidl-flavors/1`.
-fn flavors() -> std::result::Result<Vec<Flavor>, Failure> {
-    let catalogue: FlavorCatalogue =
-        serde_json::from_str(FLAVORS_JSON).map_err(|err| fail(format!("flavors.json: {err}")))?;
-    if catalogue.schema != FLAVORS_SCHEMA {
-        return Err(fail(format!(
-            "unsupported flavor catalogue schema {:?} (expected {:?})",
-            catalogue.schema, FLAVORS_SCHEMA
-        )));
-    }
-    Ok(catalogue.flavors)
-}
-
-/// Parses the embedded convention catalogue, refusing a schema other
-/// than `kaleidl-conventions/1`.
-fn conventions() -> std::result::Result<Vec<Convention>, Failure> {
-    let catalogue: ConventionCatalogue = serde_json::from_str(CONVENTIONS_JSON)
-        .map_err(|err| fail(format!("conventions.json: {err}")))?;
-    if catalogue.schema != CONVENTIONS_SCHEMA {
-        return Err(fail(format!(
-            "unsupported convention catalogue schema {:?} (expected {:?})",
-            catalogue.schema, CONVENTIONS_SCHEMA
-        )));
-    }
-    Ok(catalogue.conventions)
-}
+// library from kaleidl/kaleidl-testsuite, read through the core's
+// catalogue accessors (kaleidl/kaleidl-rs#155).
 
 fn cmd_profile(args: &[String]) -> std::result::Result<i32, Failure> {
     let Some(subcommand) = args.first() else {
@@ -1328,7 +1335,7 @@ fn cmd_profile_list(args: &[String]) -> std::result::Result<i32, Failure> {
         ));
     }
     if flavors_flag {
-        let flavors = flavors()?;
+        let flavors = kaleidl::flavors();
         print_catalogue(
             &flavors,
             json,
@@ -1338,7 +1345,7 @@ fn cmd_profile_list(args: &[String]) -> std::result::Result<i32, Failure> {
         );
         return Ok(0);
     }
-    let conventions = conventions()?;
+    let conventions = kaleidl::conventions();
     print_catalogue(
         &conventions,
         json,
@@ -1396,7 +1403,7 @@ fn cmd_init(args: &[String]) -> std::result::Result<i32, Failure> {
         ));
     }
     if let Some(id) = flavor_id {
-        let flavors = flavors()?;
+        let flavors = kaleidl::flavors();
         let Some(flavor) = flavors.iter().find(|flavor| flavor.id == id) else {
             let valid: Vec<&str> = flavors.iter().map(|flavor| flavor.id.as_str()).collect();
             return Err(Failure::new(
@@ -1415,7 +1422,7 @@ fn cmd_init(args: &[String]) -> std::result::Result<i32, Failure> {
         return Err(usage(INIT_USAGE));
     }
     let id = positional[0].as_str();
-    let conventions = conventions()?;
+    let conventions = kaleidl::conventions();
     let Some(convention) = conventions.iter().find(|convention| convention.id == id) else {
         let valid: Vec<&str> = conventions
             .iter()

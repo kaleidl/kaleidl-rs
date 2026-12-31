@@ -1428,3 +1428,207 @@ fn help_lists_the_flavor_catalogue_commands() {
     let text = stdout(&output);
     assert!(text.contains("--flavor <id>"), "{text}");
 }
+
+// ---------------------------------------------------------------------------
+// label-report (kaleidl/kaleidl-rs#156): the error-tolerant labeling
+// report — the conformance report shape of vectors/expected/label-report.json.
+
+fn label_report_profile(format: &str) -> String {
+    format!("{}/profiles/anchors_label_style.{format}", vectors())
+}
+
+fn label_report_document() -> String {
+    format!("{}/documents/label-report-tree.json", vectors())
+}
+
+fn pretty_expected(name: &str) -> String {
+    format!(
+        "{}\n",
+        serde_json::to_string_pretty(&expected(name)).expect("re-serializes")
+    )
+}
+
+#[test]
+fn label_report_prints_the_conformance_report_as_pretty_json() {
+    let want_text = pretty_expected("label-report.json");
+    let want = expected("label-report.json");
+    assert_eq!(want["errors"].as_array().unwrap().len(), 2);
+    for profile_path in [label_report_profile("lml"), label_report_profile("yaml")] {
+        let output = run(&["label-report", &profile_path, &label_report_document()]);
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert!(stderr(&output).is_empty(), "{}", stderr(&output));
+        assert_eq!(stdout(&output), want_text, "profile {profile_path}");
+
+        let explicit = run(&[
+            "label-report",
+            "--format",
+            "json",
+            &profile_path,
+            &label_report_document(),
+        ]);
+        assert!(explicit.status.success(), "{}", stderr(&explicit));
+        assert_eq!(stdout(&explicit), want_text);
+    }
+
+    // The bare element form is the same document without the `root` envelope.
+    let dir = scratch_dir("label-report-bare");
+    let parsed: Value =
+        serde_json::from_str(&std::fs::read_to_string(label_report_document()).unwrap()).unwrap();
+    let bare = write(&dir, "bare.json", &parsed["root"].to_string());
+    let output = run(&["label-report", &label_report_profile("lml"), &bare]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output), want_text);
+}
+
+#[test]
+fn label_report_reads_a_compiled_profile() {
+    let want_text = pretty_expected("label-report.json");
+    let dir = scratch_dir("label-report-compiled");
+    let profile = kaleidl::load_profile(&label_report_profile("lml")).expect("profile loads");
+    let compiled = kaleidl::profile_to_compiled(&profile).expect("compiles");
+    let path = dir.join("anchors.compiled.json");
+    std::fs::write(&path, &compiled).expect("compiled profile writes");
+
+    let output = run(&[
+        "label-report",
+        "--compiled",
+        path.to_str().unwrap(),
+        &label_report_document(),
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output), want_text);
+}
+
+#[test]
+fn label_report_applies_a_host_catalog() {
+    let profile = format!("{}/profiles/vocab-label-style.yaml", vectors());
+    let document = format!("{}/documents/vocab-tree.json", vectors());
+    let catalog = format!("{}/documents/labels-fr.json", vectors());
+    let labels = run(&["label", &profile, &document, "--catalog", &catalog]);
+    assert!(labels.status.success(), "{}", stderr(&labels));
+    let expected_labels: Value = serde_json::from_str(&stdout(&labels)).expect("labels JSON");
+
+    let report = run(&["label-report", &profile, &document, "--catalog", &catalog]);
+    assert!(report.status.success(), "{}", stderr(&report));
+    let report_json: Value = serde_json::from_str(&stdout(&report)).expect("report JSON");
+    assert_eq!(report_json["labels"], expected_labels);
+    assert_eq!(report_json["anchors"], json!({}));
+    assert_eq!(report_json["errors"], json!([]));
+
+    // Without the catalog the host wording is gone: the vocabulary falls
+    // back to the English defaults.
+    let plain = run(&["label-report", &profile, &document]);
+    assert!(plain.status.success(), "{}", stderr(&plain));
+    let plain_json: Value = serde_json::from_str(&stdout(&plain)).expect("report JSON");
+    assert_ne!(plain_json["labels"], expected_labels);
+}
+
+#[test]
+fn label_report_format_text_prints_labels_then_errors() {
+    let output = run(&[
+        "label-report",
+        &label_report_profile("lml"),
+        &label_report_document(),
+        "--format",
+        "text",
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let lines: Vec<Vec<String>> = stdout(&output)
+        .lines()
+        .map(|line| line.split('\t').map(str::to_string).collect())
+        .collect();
+    let want = expected("label-report.json");
+    let labels = want["labels"].as_object().expect("labels");
+    let anchors = want["anchors"].as_object().expect("anchors");
+    let errors = want["errors"].as_array().expect("errors");
+    assert_eq!(lines.len(), labels.len() + errors.len(), "{lines:?}");
+
+    let ids: Vec<&str> = labels.keys().map(String::as_str).collect();
+    for (line, id) in lines.iter().take(labels.len()).zip(ids) {
+        assert_eq!(line.len(), 5, "{line:?}");
+        assert_eq!(line[0], "label");
+        assert_eq!(line[1], id);
+        assert_eq!(line[2], labels[id]["assignment"]);
+        assert_eq!(line[3], labels[id]["reference"]);
+        assert_eq!(line[4], anchors[id]);
+    }
+    for (line, error) in lines.iter().skip(labels.len()).zip(errors) {
+        assert_eq!(line.len(), 4, "{line:?}");
+        assert_eq!(line[0], "error");
+        assert_eq!(line[1], error["element"].as_str().unwrap());
+        assert_eq!(line[2], error["code"]);
+        assert_eq!(line[3], error["message"]);
+    }
+}
+
+#[test]
+fn label_report_error_paths() {
+    let output = run(&["label-report", &label_report_profile("lml")]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("usage: kaleidl label-report"),
+        "{}",
+        stderr(&output)
+    );
+
+    let output = run(&[
+        "label-report",
+        "/nonexistent/profile.lml",
+        &label_report_document(),
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stderr(&output).starts_with("kaleidl: "),
+        "{}",
+        stderr(&output)
+    );
+
+    let output = run(&[
+        "label-report",
+        &label_report_profile("lml"),
+        "/nonexistent/document.json",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stderr(&output).starts_with("kaleidl: "),
+        "{}",
+        stderr(&output)
+    );
+
+    let dir = scratch_dir("label-report-errors");
+    let bad = write(&dir, "bad.json", r#"{"children":[]}"#);
+    let output = run(&["label-report", &label_report_profile("lml"), &bad]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stderr(&output).contains("a document element is a JSON object with a type"),
+        "{}",
+        stderr(&output)
+    );
+
+    let output = run(&[
+        "label-report",
+        &label_report_profile("lml"),
+        &label_report_document(),
+        "--format",
+        "yaml",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stderr(&output).contains("invalid argument: --format yaml"),
+        "{}",
+        stderr(&output)
+    );
+
+    let output = run(&["label-report", "--help"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        stdout(&output).contains("usage: kaleidl label-report"),
+        "{}",
+        stdout(&output)
+    );
+
+    let help = run(&["help"]);
+    assert!(stdout(&help).contains(
+        "label-report [--catalog FILE] [--compiled] [--format json|text] PROFILE DOCUMENT"
+    ));
+}
