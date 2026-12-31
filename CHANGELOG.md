@@ -10,6 +10,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Vectors at kaleidl-testsuite v0.1.12 (the Metanorma flavor profile
   corpus: 36 real flavor profiles with probe trees and expected maps,
   `docs/flavors.md`); CI pins `TESTSUITE_REF` v0.1.12.
+- Golden parity tests discover every expected labels map
+  (`vectors/expected/**/*-labels*.json`) dynamically and resolve the
+  profile, document and catalog by the conformance kit's rules
+  (`_heuristic_metadata` plus the kit's registered sets), so the
+  convention and Metanorma flavor vectors are exercised by `cargo test`
+  and a new vector tranche needs no test-list edit
+  (kaleidl/kaleidl-rs#149).
 
 ## [0.1.29] - 2026-12-31
 
