@@ -11,9 +11,9 @@
 //! every label's provenance; `relabel` runs the incremental-relabel
 //! check; `diff` compares the labels and anchors two profiles give the
 //! same document; `lint-document` lints the content tree without a
-//! profile; `profile list` lists the convention profile catalogue and
-//! `init` writes a convention profile's source; `version` prints the
-//! core version.
+//! profile; `profile list` lists the convention or Metanorma flavor
+//! profile catalogue and `init` writes a convention or flavor profile's
+//! source; `version` prints the core version.
 //!
 //! No new dependencies: arguments parse with `std::env` like the other
 //! bins. A profile path ending in `.yaml` or `.yml` parses as YAML,
@@ -81,13 +81,15 @@ const USAGE: &str = concat!(
     "      lint the content tree without a profile: missing or duplicate\n",
     "      element ids, self and dangling targets; text prints one finding\n",
     "      per line (code, severity, element, message)\n",
-    "  profile list [--json]\n",
-    "      list the convention profile catalogue: one line per convention\n",
-    "      (id, title, description); --json prints a JSON array of\n",
-    "      {id, title, description} entries in catalogue order\n",
+    "  profile list [--conventions|--flavors] [--json]\n",
+    "      list a profile catalogue: the convention profiles by default\n",
+    "      (--conventions), or the Metanorma flavor profiles (--flavors);\n",
+    "      one line per profile (id, title, description); --json prints a\n",
+    "      JSON array of {id, title, description} entries in catalogue order\n",
     "  init <convention> [--format lml|yaml] [--out FILE]\n",
-    "      write a convention profile's source (default LML) to FILE, or\n",
-    "      to stdout; --format yaml writes the YAML realization\n",
+    "  init --flavor <id> [--format lml|yaml] [--out FILE]\n",
+    "      write a convention or flavor profile's source (default LML) to\n",
+    "      FILE, or to stdout; --format yaml writes the YAML realization\n",
     "  version\n",
     "      the core version\n",
     "\n",
@@ -112,8 +114,8 @@ const DIFF_USAGE: &str =
     "usage: kaleidl diff [--format text|json] OLD_PROFILE NEW_PROFILE DOCUMENT";
 const LINT_DOCUMENT_USAGE: &str =
     "usage: kaleidl lint-document [--format text|json|sarif] DOCUMENT";
-const PROFILE_USAGE: &str = "usage: kaleidl profile list [--json]";
-const INIT_USAGE: &str = "usage: kaleidl init <convention> [--format lml|yaml] [--out FILE]";
+const PROFILE_USAGE: &str = "usage: kaleidl profile list [--conventions|--flavors] [--json]";
+const INIT_USAGE: &str = "usage: kaleidl init <convention> [--format lml|yaml] [--out FILE]\n       kaleidl init --flavor <id> [--format lml|yaml] [--out FILE]";
 
 /// A CLI-level failure: its message prints as `kaleidl: <message>` and
 /// the process exits with `status` (2 for a usage error, 1 for a
@@ -1187,6 +1189,49 @@ struct ConventionCatalogue {
     conventions: Vec<Convention>,
 }
 
+/// The Metanorma flavor profile catalogue (kaleidl/kaleidl-testsuite#133),
+/// vendored verbatim from kaleidl/kaleidl-testsuite `data/flavors.json`:
+/// the `kaleidl-flavors/1` schema with the 36 real Metanorma flavor
+/// profiles, each carrying its `id`, `title`, `description` and its LML
+/// source and YAML realization.
+///
+/// Provenance: https://github.com/kaleidl/kaleidl-testsuite/blob/main/data/flavors.json
+const FLAVORS_JSON: &str = include_str!("../flavors.json");
+
+/// The schema tag the vendored flavor catalogue declares.
+const FLAVORS_SCHEMA: &str = "kaleidl-flavors/1";
+
+/// One Metanorma flavor profile of the catalogue.
+#[derive(Deserialize)]
+struct Flavor {
+    id: String,
+    title: String,
+    description: String,
+    lml: String,
+    yaml: String,
+}
+
+/// The `kaleidl-flavors/1` catalogue envelope.
+#[derive(Deserialize)]
+struct FlavorCatalogue {
+    schema: String,
+    flavors: Vec<Flavor>,
+}
+
+/// Parses the embedded flavor catalogue, refusing a schema other than
+/// `kaleidl-flavors/1`.
+fn flavors() -> std::result::Result<Vec<Flavor>, Failure> {
+    let catalogue: FlavorCatalogue =
+        serde_json::from_str(FLAVORS_JSON).map_err(|err| fail(format!("flavors.json: {err}")))?;
+    if catalogue.schema != FLAVORS_SCHEMA {
+        return Err(fail(format!(
+            "unsupported flavor catalogue schema {:?} (expected {:?})",
+            catalogue.schema, FLAVORS_SCHEMA
+        )));
+    }
+    Ok(catalogue.flavors)
+}
+
 /// Parses the embedded convention catalogue, refusing a schema other
 /// than `kaleidl-conventions/1`.
 fn conventions() -> std::result::Result<Vec<Convention>, Failure> {
@@ -1218,40 +1263,99 @@ fn cmd_profile(args: &[String]) -> std::result::Result<i32, Failure> {
     }
 }
 
+/// One catalogue row rendered for the text listing: the description's
+/// whitespace (the flavor definitions are multi-line) collapsed to
+/// single spaces, so every entry stays on one tab-separated line.
+fn catalogue_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn print_catalogue<T>(
+    entries: &[T],
+    json: bool,
+    id: impl Fn(&T) -> &str,
+    title: impl Fn(&T) -> &str,
+    description: impl Fn(&T) -> &str,
+) {
+    if json {
+        let entries: Vec<Value> = entries
+            .iter()
+            .map(|entry| {
+                serde_json::json!({
+                    "id": id(entry),
+                    "title": title(entry),
+                    "description": description(entry),
+                })
+            })
+            .collect();
+        println!("{}", Value::Array(entries));
+    } else {
+        for entry in entries {
+            println!(
+                "{}\t{}\t{}",
+                id(entry),
+                catalogue_line(title(entry)),
+                catalogue_line(description(entry))
+            );
+        }
+    }
+}
+
 fn cmd_profile_list(args: &[String]) -> std::result::Result<i32, Failure> {
     let mut json = false;
+    let mut conventions_flag = false;
+    let mut flavors_flag = false;
     for arg in args {
         if is_help(arg) {
             println!("{PROFILE_USAGE}");
             return Ok(0);
         } else if arg == "--json" {
             json = true;
+        } else if arg == "--conventions" {
+            conventions_flag = true;
+        } else if arg == "--flavors" {
+            flavors_flag = true;
         } else if arg.starts_with('-') && arg != "-" {
             return Err(fail(format!("invalid option: {arg}")));
         } else {
             return Err(usage(PROFILE_USAGE));
         }
     }
+    if conventions_flag && flavors_flag {
+        return Err(Failure::new(
+            "--conventions and --flavors are mutually exclusive",
+            2,
+        ));
+    }
+    if flavors_flag {
+        let flavors = flavors()?;
+        print_catalogue(
+            &flavors,
+            json,
+            |flavor| &flavor.id,
+            |flavor| &flavor.title,
+            |flavor| &flavor.description,
+        );
+        return Ok(0);
+    }
     let conventions = conventions()?;
-    if json {
-        let entries: Vec<Value> = conventions
-            .iter()
-            .map(|convention| {
-                serde_json::json!({
-                    "id": &convention.id,
-                    "title": &convention.title,
-                    "description": &convention.description,
-                })
-            })
-            .collect();
-        println!("{}", Value::Array(entries));
-    } else {
-        for convention in &conventions {
-            println!(
-                "{}\t{}\t{}",
-                convention.id, convention.title, convention.description
-            );
+    print_catalogue(
+        &conventions,
+        json,
+        |convention| &convention.id,
+        |convention| &convention.title,
+        |convention| &convention.description,
+    );
+    Ok(0)
+}
+
+fn write_profile_source(source: &str, out_path: Option<&str>) -> std::result::Result<i32, Failure> {
+    match out_path {
+        Some(out) => {
+            std::fs::write(out, source)
+                .map_err(|err| fail(format!("cannot write {out}: {err}")))?;
         }
+        None => print!("{source}"),
     }
     Ok(0)
 }
@@ -1259,6 +1363,7 @@ fn cmd_profile_list(args: &[String]) -> std::result::Result<i32, Failure> {
 fn cmd_init(args: &[String]) -> std::result::Result<i32, Failure> {
     let mut format = "lml".to_string();
     let mut out_path: Option<String> = None;
+    let mut flavor_id: Option<String> = None;
     let mut positional: Vec<String> = Vec::new();
     let mut index = 0;
     while index < args.len() {
@@ -1275,12 +1380,36 @@ fn cmd_init(args: &[String]) -> std::result::Result<i32, Failure> {
             format = value;
         } else if option == "--out" {
             out_path = Some(option_value(args, &mut index, "--out")?);
+        } else if option == "--flavor" {
+            flavor_id = Some(option_value(args, &mut index, "--flavor")?);
         } else if arg.starts_with('-') && arg != "-" {
             return Err(fail(format!("invalid option: {arg}")));
         } else {
             positional.push(arg.to_string());
         }
         index += 1;
+    }
+    if flavor_id.is_some() && !positional.is_empty() {
+        return Err(Failure::new(
+            "init takes either a convention argument or --flavor, not both",
+            2,
+        ));
+    }
+    if let Some(id) = flavor_id {
+        let flavors = flavors()?;
+        let Some(flavor) = flavors.iter().find(|flavor| flavor.id == id) else {
+            let valid: Vec<&str> = flavors.iter().map(|flavor| flavor.id.as_str()).collect();
+            return Err(Failure::new(
+                format!("unknown flavor {id:?} (valid: {})", valid.join(", ")),
+                2,
+            ));
+        };
+        let source = if format == "yaml" {
+            &flavor.yaml
+        } else {
+            &flavor.lml
+        };
+        return write_profile_source(source, out_path.as_deref());
     }
     if positional.len() != 1 {
         return Err(usage(INIT_USAGE));
@@ -1302,12 +1431,5 @@ fn cmd_init(args: &[String]) -> std::result::Result<i32, Failure> {
     } else {
         &convention.lml
     };
-    match out_path {
-        Some(out) => {
-            std::fs::write(&out, source)
-                .map_err(|err| fail(format!("cannot write {out}: {err}")))?;
-        }
-        None => print!("{source}"),
-    }
-    Ok(0)
+    write_profile_source(source, out_path.as_deref())
 }

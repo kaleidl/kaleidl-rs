@@ -1181,3 +1181,250 @@ fn init_rejects_unknown_conventions_and_missing_arguments() {
         stderr(&output)
     );
 }
+
+// ---------------------------------------------------------------------------
+// Metanorma flavor profiles (kaleidl/kaleidl-rs#150): the catalogue
+// vendored from kaleidl/kaleidl-testsuite data/flavors.json.
+
+const FLAVOR_IDS: [&str; 36] = [
+    "bipm",
+    "bsh",
+    "bsi",
+    "cc",
+    "cie",
+    "csa",
+    "dsa",
+    "elf",
+    "enosema",
+    "evs",
+    "gb",
+    "generic",
+    "iala",
+    "iala-guideline",
+    "iala-standard",
+    "icc",
+    "iec",
+    "ieee",
+    "ietf",
+    "iho",
+    "iso",
+    "itu",
+    "jcgm",
+    "jis",
+    "m3aawg",
+    "mbxif",
+    "nist",
+    "ogc",
+    "oiml",
+    "oiml-cs",
+    "pdfa",
+    "plateau",
+    "ribose",
+    "swf",
+    "un",
+    "wmo",
+];
+
+fn normalize_whitespace(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn flavor_catalogue() -> Value {
+    let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/flavors.json"))
+        .expect("src/flavors.json");
+    serde_json::from_str(&source).expect("flavors.json parses")
+}
+
+#[test]
+fn profile_list_flavors_prints_the_36_flavors_as_text_and_json() {
+    let catalogue = flavor_catalogue();
+    assert_eq!(catalogue["schema"], "kaleidl-flavors/1");
+    let expected_entries = catalogue["flavors"].as_array().expect("flavors array");
+    assert_eq!(expected_entries.len(), FLAVOR_IDS.len());
+
+    let output = run(&["profile", "list", "--flavors"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stderr(&output).is_empty(), "{}", stderr(&output));
+    let text = stdout(&output);
+    // One line per flavor even though the catalogue descriptions are
+    // multi-line: the text listing collapses their whitespace.
+    let lines: Vec<Vec<String>> = text
+        .lines()
+        .map(|line| line.split('\t').map(str::to_string).collect())
+        .collect();
+    assert_eq!(lines.len(), FLAVOR_IDS.len(), "{text}");
+    let ids: Vec<&str> = lines.iter().map(|fields| fields[0].as_str()).collect();
+    assert_eq!(ids, FLAVOR_IDS);
+    for ((fields, expected_entry), id) in lines
+        .iter()
+        .zip(expected_entries.iter())
+        .zip(FLAVOR_IDS.iter())
+    {
+        assert_eq!(fields.len(), 3, "{fields:?}");
+        assert_eq!(fields[0], *id);
+        assert_eq!(fields[0], expected_entry["id"].as_str().unwrap());
+        assert_eq!(
+            fields[1],
+            normalize_whitespace(expected_entry["title"].as_str().unwrap())
+        );
+        assert_eq!(
+            fields[2],
+            normalize_whitespace(expected_entry["description"].as_str().unwrap())
+        );
+        assert!(!fields[1].is_empty(), "title empty for {}", fields[0]);
+        assert!(!fields[2].is_empty(), "description empty for {}", fields[0]);
+    }
+
+    let output = run(&["profile", "list", "--flavors", "--json"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let entries: Value =
+        serde_json::from_str(&stdout(&output)).expect("profile list --flavors --json is JSON");
+    let entries = entries.as_array().expect("a JSON array");
+    assert_eq!(entries.len(), FLAVOR_IDS.len());
+    for ((entry, expected_entry), id) in entries
+        .iter()
+        .zip(expected_entries.iter())
+        .zip(FLAVOR_IDS.iter())
+    {
+        assert_eq!(entry["id"], *id);
+        assert_eq!(entry["title"], expected_entry["title"]);
+        assert_eq!(entry["description"], expected_entry["description"]);
+        let object = entry.as_object().expect("a JSON object");
+        assert_eq!(object.len(), 3, "{entry}");
+        assert!(object.contains_key("id"));
+        assert!(object.contains_key("title"));
+        assert!(object.contains_key("description"));
+    }
+}
+
+#[test]
+fn profile_list_defaults_to_conventions_and_the_catalogues_are_exclusive() {
+    let default = run(&["profile", "list"]);
+    assert!(default.status.success(), "{}", stderr(&default));
+    let conventions = run(&["profile", "list", "--conventions"]);
+    assert!(conventions.status.success(), "{}", stderr(&conventions));
+    assert_eq!(stdout(&default), stdout(&conventions));
+    assert_eq!(stdout(&default).lines().count(), CONVENTION_IDS.len());
+
+    let output = run(&["profile", "list", "--conventions", "--flavors"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("--conventions and --flavors are mutually exclusive"),
+        "{}",
+        stderr(&output)
+    );
+
+    let output = run(&["profile", "list", "--flavors", "bipm"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("usage: kaleidl profile list"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn init_flavor_writes_the_lml_and_yaml_sources_that_load() {
+    for id in FLAVOR_IDS {
+        let lml_output = run(&["init", "--flavor", id]);
+        assert!(lml_output.status.success(), "{id}: {}", stderr(&lml_output));
+        let lml = stdout(&lml_output);
+        assert!(lml.contains("LabelStyle"), "{id}");
+        let profile = kaleidl::load_lml(&lml).unwrap_or_else(|err| panic!("{id} lml: {err}"));
+        assert!(!profile.instances.is_empty(), "{id} lml");
+
+        let yaml_output = run(&["init", "--flavor", id, "--format", "yaml"]);
+        assert!(
+            yaml_output.status.success(),
+            "{id}: {}",
+            stderr(&yaml_output)
+        );
+        let yaml = stdout(&yaml_output);
+        assert!(!yaml.is_empty(), "{id} yaml wrote nothing");
+        let profile = kaleidl::load_yaml(&yaml).unwrap_or_else(|err| panic!("{id} yaml: {err}"));
+        assert!(!profile.instances.is_empty(), "{id} yaml");
+    }
+}
+
+#[test]
+fn init_flavor_out_writes_the_profile_source_to_a_file_and_inline_equals() {
+    let dir = scratch_dir("init-flavor");
+    let lml_path = dir.join("bipm.lml").to_string_lossy().into_owned();
+    let stdout_lml = stdout(&run(&["init", "--flavor", "bipm"]));
+
+    let output = run(&["init", "--flavor", "bipm", "--out", &lml_path]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).is_empty(), "{}", stdout(&output));
+    let written = std::fs::read_to_string(&lml_path).expect("init --flavor --out writes the file");
+    assert_eq!(written, stdout_lml);
+    kaleidl::load_lml(&written).expect("the written LML loads");
+    let output = run(&["validate", &lml_path]);
+    assert!(output.status.success(), "{}", stderr(&output));
+
+    let yaml_path = dir.join("bipm.yaml").to_string_lossy().into_owned();
+    let output = run(&[
+        "init", "--flavor", "bipm", "--format", "yaml", "--out", &yaml_path,
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let yaml = std::fs::read_to_string(&yaml_path).expect("init --flavor --out writes the YAML");
+    let stdout_yaml = stdout(&run(&["init", "--flavor=bipm", "--format=yaml"]));
+    assert_eq!(yaml, stdout_yaml);
+    kaleidl::load_profile(&yaml_path).expect("the written YAML loads through load_profile");
+}
+
+#[test]
+fn init_flavor_rejects_unknown_ids_conflicts_and_missing_arguments() {
+    let output = run(&["init", "--flavor", "nope"]);
+    assert_eq!(output.status.code(), Some(2));
+    let err = stderr(&output);
+    assert!(err.contains("unknown flavor \"nope\""), "{err}");
+    for id in FLAVOR_IDS {
+        assert!(err.contains(id), "{err} does not name {id}");
+    }
+
+    let output = run(&["init", "--flavor"]);
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("missing argument: --flavor"),
+        "{}",
+        stderr(&output)
+    );
+
+    let output = run(&["init", "ietf-rfc", "--flavor", "bipm"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("init takes either a convention argument or --flavor, not both"),
+        "{}",
+        stderr(&output)
+    );
+
+    let output = run(&["init", "--flavor", "bipm", "--format", "txt"]);
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("invalid argument: --format txt"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn help_lists_the_flavor_catalogue_commands() {
+    let output = run(&["help"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let text = stdout(&output);
+    assert!(
+        text.contains("profile list [--conventions|--flavors]"),
+        "{text}"
+    );
+    assert!(text.contains("init --flavor <id>"), "{text}");
+
+    let output = run(&["profile", "list", "--help"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.contains("--flavors"), "{text}");
+
+    let output = run(&["init", "--help"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.contains("--flavor <id>"), "{text}");
+}
