@@ -16,6 +16,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `vectors/expected/label-report.json`; the `manifest` output carries
   the `anchor` member, so the anchors-tree manifest and the derived
   anchors map pass for wasm.
+- Metanorma flavor profile catalogue CLI (kaleidl/kaleidl-rs#150):
+  `kaleidl profile list --flavors [--json]` lists the 36 real Metanorma
+  flavor profiles vendored from kaleidl/kaleidl-testsuite
+  `data/flavors.json` (`kaleidl-flavors/1`) — `<id>\t<title>\t<description>`
+  lines (the description's whitespace collapsed to one line) or a JSON
+  array of `{id, title, description}` entries in catalogue order; the
+  conventions listing stays the default for `profile list` and
+  `--conventions` / `--flavors` are an exclusive choice;
+  `kaleidl init --flavor <id> [--format lml|yaml] [--out FILE]` writes a
+  flavor's LML source (default) or YAML realization to FILE or stdout,
+  exiting 2 with the valid ids on an unknown flavor.
 
 ### Changed
 

@@ -166,6 +166,26 @@ convention exits 2 naming the valid ids. Start a document family from:
 kaleidl init ietf-rfc --out my-style.lml
 ```
 
+### Metanorma flavor profiles
+
+`kaleidl profile list --flavors [--json]` lists the 36 real Metanorma
+flavor profiles vendored from kaleidl/kaleidl-testsuite `data/flavors.json`
+(`kaleidl-flavors/1`) — `bipm`, `bsh`, `bsi`, … `wmo`, in catalogue id
+order. Text prints one line per flavor (`id`, `title`, `description`
+tab-separated, the description's whitespace collapsed to a single line);
+`--json` prints a JSON array of `{id, title, description}` entries in
+catalogue order. `profile list` lists the conventions by default and
+`--conventions` / `--flavors` are mutually exclusive.
+
+`kaleidl init --flavor <id> [--format lml|yaml] [--out FILE]` writes the
+chosen flavor's LML source (default) or YAML realization to `FILE`, or
+to stdout when `--out` is omitted; an unknown flavor exits 2 naming the
+valid ids. Start a document family from a flavor with:
+
+```sh
+kaleidl init --flavor iso --out my-style.lml
+```
+
 ## Profile validation
 
 `load_profile` / `load_yaml` / `load_lml` enforce the MN 112 "Validation"
