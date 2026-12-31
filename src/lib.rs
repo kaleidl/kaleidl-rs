@@ -22,11 +22,11 @@ pub mod lml;
 
 pub use diagnostics::{
     channel_handler, clear_channel_handler, diagnostic_for, diagnostic_for_finding,
-    diagnostic_for_lml, diagnostics_sarif, lint_diagnostics, lint_sarif, log, set_channel_handler,
-    ChannelHandler, ChannelLogger, NullHandler,
+    diagnostic_for_lml, diagnostics_sarif, document_lint_diagnostics, lint_diagnostics, lint_sarif,
+    log, set_channel_handler, ChannelHandler, ChannelLogger, NullHandler,
 };
 pub use diagnostics::{channels as precono_channels, profile as precono_profile};
-pub use lint::{lint, Finding};
+pub use lint::{lint, lint_document, DocumentFinding, Finding};
 pub use lml::{
     load_lml, load_lml_file, load_lml_file_with_imports, load_lml_with_base, profile_from_lml_tree,
     profile_to_lml, write_instance, LmlError, LML_ARTIFACT, LML_ARTIFACT_CHECKSUM,
@@ -736,6 +736,12 @@ pub struct Result {
     /// Labels keyed by the content element id; elements without an id
     /// are omitted.
     by_element_id: HashMap<String, Label>,
+    /// Anchors keyed by the content element id (kaleidl/kaleidl-rs#136):
+    /// elements without a non-empty id and elements the run gave no
+    /// anchor are omitted; a repeated id takes the last anchor it
+    /// renders (a label without an anchor leaves an earlier anchor
+    /// standing).
+    anchors_by_element_id: HashMap<String, String>,
 }
 
 impl Result {
@@ -767,6 +773,10 @@ impl Result {
         self.entries.push(label.clone());
         self.by_element.insert(element_addr, index);
         if !element_id.is_empty() {
+            if let Some(anchor) = label.anchor.clone() {
+                self.anchors_by_element_id
+                    .insert(element_id.clone(), anchor);
+            }
             self.by_element_id.insert(element_id, label);
         }
     }
@@ -815,6 +825,14 @@ impl Result {
         &self.by_element_id
     }
 
+    /// Anchors keyed by the content element id (kaleidl/kaleidl-rs#136),
+    /// keyed like [`Result::labels_by_element_id`]: elements without a
+    /// non-empty id and elements with no anchor are omitted; a repeated
+    /// id keeps its first position and takes the last anchor.
+    pub fn anchors_by_element_id(&self) -> &HashMap<String, String> {
+        &self.anchors_by_element_id
+    }
+
     /// The label manifest (kaleidl/kaleidl-rs#85): every labeled
     /// element's full [`Label::manifest`] record keyed by element id,
     /// in document order — the provenance behind each label, not only
@@ -854,8 +872,25 @@ impl Label {
             "sequence_value": self.sequence_value,
             "position": self.position,
             "labeller_id": self.labeller_id,
+            "anchor": self.anchor,
         })
     }
+}
+
+/// The anchors of `entries` keyed by element id: a repeated id takes
+/// the last anchor it renders (a label without an anchor leaves an
+/// earlier anchor standing).
+fn anchors_from_entries(entries: &[Label]) -> HashMap<String, String> {
+    let mut anchors = HashMap::new();
+    for label in entries {
+        let Some(id) = label.content_element.as_deref().filter(|id| !id.is_empty()) else {
+            continue;
+        };
+        if let Some(anchor) = &label.anchor {
+            anchors.insert(id.to_string(), anchor.clone());
+        }
+    }
+    anchors
 }
 
 /// MN 112 "Label" — a machine-readable label assigned to a content
@@ -888,6 +923,41 @@ pub struct Label {
     /// The id of the labeled content element (the gem's
     /// `content_element`).
     pub content_element: Option<String>,
+    /// The element's anchor (kaleidl/kaleidl-rs#136), when its labeller
+    /// declares an `anchor` pattern that renders non-empty; None
+    /// otherwise. Unique per document (collisions take `-2`, `-3`, ...).
+    pub anchor: Option<String>,
+}
+
+/// One element's failure in an error-tolerant [`Engine::label_report`]
+/// run (kaleidl/kaleidl-rs#136).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LabelError {
+    /// The failing element's id, or None when the element has no id (or
+    /// the failure is the run's planning, which names no element).
+    pub element: Option<String>,
+    /// The `KALEIDL_*` diagnostic code of the failure:
+    /// `KALEIDL_RESOLUTION_ERROR`, `KALEIDL_SEQUENCE_EXHAUSTED`,
+    /// `KALEIDL_PARSE_ERROR` or `KALEIDL_ERROR`.
+    pub code: String,
+    pub message: String,
+}
+
+impl LabelError {
+    /// The failure as `{element, code, message}` JSON (`element` null
+    /// when None).
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::to_value(self).unwrap_or(serde_json::Value::Null)
+    }
+}
+
+/// The outcome of an error-tolerant labeling run
+/// (kaleidl/kaleidl-rs#136): the labels that succeeded and the errors
+/// of the elements that failed, in document order.
+#[derive(Debug, Clone, Default)]
+pub struct LabelReport {
+    pub result: Result,
+    pub errors: Vec<LabelError>,
 }
 
 /// A profile document cannot be parsed (the gem's ParseError).
@@ -2063,6 +2133,10 @@ impl Resolver {
     }
 }
 
+/// The rendered forms of one plan entry after target resolution:
+/// local, global and anchor (kaleidl/kaleidl-rs#136).
+type RenderedForms = (Option<String>, Option<String>, Option<String>);
+
 struct Entry {
     element_addr: usize,
     element_id: String,
@@ -2088,6 +2162,13 @@ struct Entry {
     /// The entry's counter key, built once at plan time (the maps are
     /// keyed by it; a replay looks it up without rebuilding).
     counter_key: String,
+    /// The rendered anchor before target resolution and uniqueness
+    /// suffixing (kaleidl/kaleidl-rs#136); None when the labeller
+    /// declares no `anchor` or the pattern renders empty.
+    anchor_base: Option<String>,
+    /// The element's final anchor — unique per document, `-2`/`-3`/...
+    /// suffixed on collision; None when the element has no anchor.
+    anchor: Option<String>,
 }
 
 struct Frame {
@@ -2298,6 +2379,84 @@ impl Engine {
         Ok(self)
     }
 
+    /// Labels `tree` without failing the whole run on a per-element
+    /// error (kaleidl/kaleidl-rs#136). The plan is the one [`Engine::label`]
+    /// walks; a failure while planning is the report's single error
+    /// (naming no element, the result empty). Otherwise each element
+    /// renders independently: a failing element is recorded as a
+    /// [`LabelError`] and omitted from the result, and rendering
+    /// continues for every other element. Errors are in document/plan
+    /// order; with no errors the result equals [`Engine::label`]'s.
+    pub fn label_report(&mut self, tree: &Element) -> LabelReport {
+        self.plan = Vec::new();
+        self.paths = Vec::new();
+        self.totals = HashMap::new();
+        self.counts = HashMap::new();
+        self.result = Result::new();
+        self.labels = HashMap::new();
+        self.snapshot = Some(Snapshot::new(tree));
+        let mut ancestors: Vec<Frame> = Vec::new();
+        let mut path: Vec<usize> = Vec::new();
+        if let Err(error) = self.walk(tree, &mut ancestors, &mut path) {
+            self.plan.clear();
+            self.paths.clear();
+            self.counts.clear();
+            self.totals.clear();
+            let result = Result::new();
+            self.result = result.clone();
+            self.labels.clear();
+            return LabelReport {
+                result,
+                errors: vec![LabelError {
+                    element: None,
+                    code: diagnostics::code_for_error(&error).to_string(),
+                    message: error.to_string(),
+                }],
+            };
+        }
+
+        // 1. Render every plan entry independently.
+        let mut failed = vec![false; self.plan.len()];
+        let mut errors: Vec<(usize, LabelError)> = Vec::new();
+        for (i, failed_flag) in failed.iter_mut().enumerate() {
+            if let Err(error) = self.render_entry(i) {
+                *failed_flag = true;
+                let element = Some(self.plan[i].element_id.clone()).filter(|id| !id.is_empty());
+                errors.push((i, Self::label_error(element, &error)));
+                let entry = &mut self.plan[i];
+                entry.local = None;
+                entry.global = None;
+                entry.anchor_base = None;
+                entry.anchor = None;
+            }
+        }
+
+        // 2. Resolve target references over the entries that rendered —
+        //    a target that failed to render is omitted from the map, so
+        //    an element depending on it fails the same way.
+        self.resolve_targets_report(&mut failed, &mut errors);
+
+        // 3. Anchors are unique across the elements that succeeded.
+        Self::assign_anchors(&mut self.plan);
+        self.rebuild_result();
+
+        errors.sort_by_key(|(index, _)| *index);
+        LabelReport {
+            result: self.result.clone(),
+            errors: errors.into_iter().map(|(_, error)| error).collect(),
+        }
+    }
+
+    /// The [`LabelError`] for a per-element failure, naming the element
+    /// by id when it has one.
+    fn label_error(element: Option<String>, error: &Error) -> LabelError {
+        LabelError {
+            element,
+            code: diagnostics::code_for_error(error).to_string(),
+            message: error.to_string(),
+        }
+    }
+
     fn walk(
         &mut self,
         element: &Element,
@@ -2433,6 +2592,8 @@ impl Engine {
             parent_entry: parent,
             separator: hierarchical_separator,
             counter_key,
+            anchor_base: None,
+            anchor: None,
         };
         self.plan.push(entry);
         self.paths.push(path.to_vec());
@@ -2578,6 +2739,7 @@ impl Engine {
             self.render_entry(i)?;
         }
         self.resolve_targets()?;
+        Self::assign_anchors(&mut self.plan);
         self.rebuild_result();
         Ok(())
     }
@@ -2605,11 +2767,11 @@ impl Engine {
         }
         let local: Vec<Option<String>> = self.plan.iter().map(|e| e.local.clone()).collect();
         let global: Vec<Option<String>> = self.plan.iter().map(|e| e.global.clone()).collect();
+        let anchor: Vec<Option<String>> = self.plan.iter().map(|e| e.anchor_base.clone()).collect();
         let hierarchical: Vec<Option<String>> =
             self.plan.iter().map(|e| e.hierarchical.clone()).collect();
         let carrier: Vec<Option<usize>> = self.plan.iter().map(|e| e.carrier_entry).collect();
-        let mut resolved: Vec<(Option<String>, Option<String>)> =
-            Vec::with_capacity(self.plan.len());
+        let mut resolved: Vec<RenderedForms> = Vec::with_capacity(self.plan.len());
         {
             let mut resolver = TargetResolver {
                 by_id,
@@ -2629,14 +2791,159 @@ impl Engine {
                     Some(text) if has_target_marker(text) => Some(resolver.expand(text)?),
                     other => other.clone(),
                 };
-                resolved.push((local_text, global_text));
+                let anchor_text = match &anchor[index] {
+                    Some(text) if has_target_marker(text) => Some(resolver.expand(text)?),
+                    other => other.clone(),
+                };
+                resolved.push((local_text, global_text, anchor_text));
             }
         }
-        for (index, (local_text, global_text)) in resolved.into_iter().enumerate() {
+        for (index, (local_text, global_text, anchor_text)) in resolved.into_iter().enumerate() {
             self.plan[index].local = local_text;
             self.plan[index].global = global_text;
+            self.plan[index].anchor_base = anchor_text;
         }
         Ok(())
+    }
+
+    /// The error-tolerant counterpart of [`Engine::resolve_targets`]
+    /// (kaleidl/kaleidl-rs#136): expands the `%target…` markers of the
+    /// entries that rendered, recording a failure per entry (in `errors`,
+    /// keyed by plan index) instead of aborting the run. A failed entry
+    /// is omitted from the id map, so an element whose template depends
+    /// on it fails the same way — iterated to a fixed point, since a
+    /// newly failed element in turn fails its dependents.
+    fn resolve_targets_report(
+        &mut self,
+        failed: &mut [bool],
+        errors: &mut Vec<(usize, LabelError)>,
+    ) {
+        let local: Vec<Option<String>> = self.plan.iter().map(|e| e.local.clone()).collect();
+        let global: Vec<Option<String>> = self.plan.iter().map(|e| e.global.clone()).collect();
+        let anchor: Vec<Option<String>> = self.plan.iter().map(|e| e.anchor_base.clone()).collect();
+        let hierarchical: Vec<Option<String>> =
+            self.plan.iter().map(|e| e.hierarchical.clone()).collect();
+        let carrier: Vec<Option<usize>> = self.plan.iter().map(|e| e.carrier_entry).collect();
+        let has_markers = (0..self.plan.len()).any(|index| {
+            !failed[index]
+                && [&local[index], &global[index], &anchor[index]]
+                    .iter()
+                    .any(|value| value.as_deref().is_some_and(has_target_marker))
+        });
+        if !has_markers {
+            return;
+        }
+        let mut outcomes: Vec<Option<RenderedForms>> = vec![None; self.plan.len()];
+        loop {
+            let by_id: HashMap<String, usize> = self
+                .plan
+                .iter()
+                .enumerate()
+                .filter(|(index, entry)| !failed[*index] && !entry.element_id.is_empty())
+                .map(|(index, entry)| (entry.element_id.clone(), index))
+                .collect();
+            let mut fresh_failures: Vec<(usize, Error)> = Vec::new();
+            let mut successes: Vec<(usize, RenderedForms)> = Vec::new();
+            {
+                let mut resolver = TargetResolver {
+                    by_id,
+                    local: &local,
+                    global: &global,
+                    hierarchical: &hierarchical,
+                    carrier: &carrier,
+                    cache: HashMap::new(),
+                    stack: Vec::new(),
+                };
+                for index in 0..self.plan.len() {
+                    if failed[index] {
+                        continue;
+                    }
+                    let attempt: std::result::Result<RenderedForms, Error> = (|| {
+                        let local_text = match &local[index] {
+                            Some(text) if has_target_marker(text) => Some(resolver.expand(text)?),
+                            other => other.clone(),
+                        };
+                        let global_text = match &global[index] {
+                            Some(text) if has_target_marker(text) => Some(resolver.expand(text)?),
+                            other => other.clone(),
+                        };
+                        let anchor_text = match &anchor[index] {
+                            Some(text) if has_target_marker(text) => Some(resolver.expand(text)?),
+                            other => other.clone(),
+                        };
+                        Ok((local_text, global_text, anchor_text))
+                    })(
+                    );
+                    match attempt {
+                        Ok((local_text, global_text, anchor_text)) => {
+                            successes.push((index, (local_text, global_text, anchor_text)));
+                        }
+                        Err(error) => {
+                            failed[index] = true;
+                            outcomes[index] = None;
+                            fresh_failures.push((index, error));
+                        }
+                    }
+                }
+            }
+            for (index, forms) in successes {
+                outcomes[index] = Some(forms);
+            }
+            if fresh_failures.is_empty() {
+                break;
+            }
+            for (index, error) in fresh_failures {
+                let element = Some(self.plan[index].element_id.clone()).filter(|id| !id.is_empty());
+                errors.push((index, Self::label_error(element, &error)));
+            }
+        }
+        for index in 0..self.plan.len() {
+            let entry = &mut self.plan[index];
+            if failed[index] {
+                entry.local = None;
+                entry.global = None;
+                entry.anchor_base = None;
+                entry.anchor = None;
+            } else if let Some((local_text, global_text, anchor_text)) = outcomes[index].take() {
+                entry.local = local_text;
+                entry.global = global_text;
+                entry.anchor_base = anchor_text;
+            }
+        }
+    }
+
+    /// Assigns every entry's final anchor in plan (document) order
+    /// (kaleidl/kaleidl-rs#136): the first occurrence of a rendered
+    /// anchor keeps it; a collision takes `base-2`, `base-3`, ... until
+    /// an unused string is found. Entries without a rendered label (a
+    /// report's failed elements) take none.
+    fn assign_anchors(plan: &mut [Entry]) {
+        let mut used: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for entry in plan.iter_mut() {
+            entry.anchor = None;
+            if entry.local.is_none() || entry.global.is_none() {
+                continue;
+            }
+            let Some(base) = entry.anchor_base.clone() else {
+                continue;
+            };
+            if base.is_empty() {
+                continue;
+            }
+            let anchor = if used.insert(base.clone()) {
+                base
+            } else {
+                let mut suffix = 2usize;
+                loop {
+                    let candidate = format!("{base}-{suffix}");
+                    if used.insert(candidate.clone()) {
+                        break candidate;
+                    }
+                    suffix += 1;
+                }
+            };
+            entry.anchor = Some(anchor);
+        }
     }
 
     /// Renders one plan entry: selects its templates by the final count
@@ -2657,6 +2964,7 @@ impl Engine {
         let catalog = self.catalog()?;
         let labeller = self.resolved.labeller(labeller_index);
         let template_refs = labeller.refs("template");
+        let anchor_pattern = labeller.prop_str("anchor").map(str::to_string);
         let Some(local_template) = self.select_template(&template_refs, total)? else {
             return Err(ResolutionError(format!(
                 "labeller {:?} has no label template",
@@ -2672,11 +2980,35 @@ impl Engine {
             n: self.plan[i].raw_value.clone(),
             pn: parent_hier.clone(),
             h: self.plan[i].hierarchical.clone(),
-            parent: carrier_global,
+            parent: carrier_global.clone(),
             self_: None,
             labels: &self.labels_input,
         };
         let local = render_with_catalog(&local_pattern, &bindings, &catalog, target.as_deref())?;
+        // The anchor (kaleidl/kaleidl-rs#136): rendered after the local
+        // label, with the local template's bindings and `self` bound to
+        // the element's rendered local label; an empty render assigns no
+        // anchor.
+        let anchor_base = match anchor_pattern.as_deref() {
+            Some(pattern) => {
+                let bindings = Bindings {
+                    n: self.plan[i].raw_value.clone(),
+                    pn: parent_hier.clone(),
+                    h: self.plan[i].hierarchical.clone(),
+                    parent: carrier_global.clone(),
+                    self_: Some(local.clone()),
+                    labels: &self.labels_input,
+                };
+                let rendered =
+                    render_with_catalog(pattern, &bindings, &catalog, target.as_deref())?;
+                if rendered.is_empty() {
+                    None
+                } else {
+                    Some(rendered)
+                }
+            }
+            None => None,
+        };
         let global_refs = labeller.refs("global_template");
         let global = if global_refs.is_empty() {
             local.clone()
@@ -2698,6 +3030,7 @@ impl Engine {
             || entry.global.as_deref() != Some(global.as_str());
         entry.local = Some(local);
         entry.global = Some(global);
+        entry.anchor_base = anchor_base;
         Ok(changed)
     }
 
@@ -2736,6 +3069,10 @@ impl Engine {
                 old_index(i)
                     .and_then(|j| old_entries.get_mut(j))
                     .and_then(Option::take)
+                    // An unchanged entry whose anchor moved (a collision
+                    // shifted) is built anew so the result matches a
+                    // fresh label, anchors included.
+                    .filter(|label| label.anchor == entry.anchor)
             };
             match kept {
                 Some(label) => {
@@ -2760,6 +3097,7 @@ impl Engine {
                         } else {
                             Some(entry.element_id.clone())
                         },
+                        anchor: entry.anchor.clone(),
                     };
                     if !entry.element_id.is_empty() {
                         touched.push(entry.element_id.clone());
@@ -2770,11 +3108,13 @@ impl Engine {
                 }
             }
         }
+        let anchors_by_element_id = anchors_from_entries(&entries);
         (
             Result {
                 entries,
                 by_element,
                 by_element_id,
+                anchors_by_element_id,
             },
             labels,
         )
@@ -2801,6 +3141,7 @@ impl Engine {
                 } else {
                     Some(entry.element_id.clone())
                 },
+                anchor: entry.anchor.clone(),
             };
             self.result
                 .add_for(entry.element_addr, &entry.element_id, label);
@@ -2815,6 +3156,7 @@ impl Engine {
                         position: entry.position,
                         labeller_id: entry.labeller_id.clone(),
                         content_element: Some(entry.element_id.clone()),
+                        anchor: entry.anchor.clone(),
                     },
                 );
             }
@@ -3059,6 +3401,10 @@ impl Engine {
             }
             return Ok(self);
         }
+        // Anchors depend on document order (collision suffixing), so the
+        // whole plan is assigned anew; an unchanged entry whose anchor
+        // moved is rebuilt when the result is assembled below.
+        Self::assign_anchors(&mut self.plan);
         let old_index = |i: usize| -> Option<usize> {
             if i < start {
                 Some(i)

@@ -11,7 +11,10 @@
 //!   sequence_value  the raw sequence value at the element's position
 //!   position        1-based position among its like-labeled siblings
 //!   labeller_id     the id of the assigning labeller
-//! (null when the labeller carries no sequence / declares no id).
+//!   anchor          the element's document-unique anchor, when its
+//!                   labeller declares an `anchor` pattern
+//! (null when absent: the labeller carries no sequence / declares no
+//! id / assigns no anchor).
 
 use std::collections::HashMap;
 

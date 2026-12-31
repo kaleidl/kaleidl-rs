@@ -310,10 +310,17 @@ fn manifest_map(labels: &[(String, Label)]) -> Map<String, Value> {
     out
 }
 
-/// Anchor records keyed by element id (kaleidl/kaleidl-rs#136): none
-/// until the core's anchor surface lands.
-fn anchors_map() -> Value {
-    Value::Object(Map::new())
+/// Anchor records keyed by element id (kaleidl/kaleidl-rs#136), in
+/// document order: the ids the labeled result gave an anchor.
+fn anchors_map(labels: &[(String, Label)], result: &kaleidl::Result) -> Value {
+    let anchors = result.anchors_by_element_id();
+    let mut out = Map::new();
+    for (id, _) in labels {
+        if let Some(anchor) = anchors.get(id) {
+            out.insert(id.clone(), Value::String(anchor.clone()));
+        }
+    }
+    Value::Object(out)
 }
 
 // ---------------------------------------------------------------------------
@@ -324,7 +331,7 @@ fn op_label(request: &Request) -> Result<Value, AbiError> {
     let labels = ordered_labels(&tree, engine.result());
     Ok(json!({
         "labels": Value::Object(manifest_map(&labels)),
-        "anchors": anchors_map(),
+        "anchors": anchors_map(&labels, engine.result()),
     }))
 }
 
@@ -512,9 +519,9 @@ fn dispatch_op(op: &str, request_json: &str) -> Result<Value, AbiError> {
         "compile" => op_compile(&request),
         "to_lml" => op_to_lml(&request),
         "sequences" => op_sequences(),
-        // `lint_document` and `label_report` (and anchor records in
-        // `label` / `manifest`) land with kaleidl/kaleidl-rs#136; the
-        // dispatcher adds their arms and the core's new APIs there.
+        // `lint_document` and `label_report` are not yet dispatched over
+        // the C ABI; the anchor surface (kaleidl/kaleidl-rs#136) is
+        // wired into `label` and the manifest records.
         _ => unreachable!("every op in OPS is dispatched above"),
     }
 }

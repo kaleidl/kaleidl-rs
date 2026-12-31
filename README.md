@@ -110,6 +110,42 @@ relabeled and held to a full label of the edited tree).
 The same worked documents are run against every runtime on every change —
 the labels are identical across platforms.
 
+## Anchors, document lint and error-tolerant labeling
+
+A labeller may declare an optional `anchor` inline template pattern
+(`anchor = "clause-%h"` in LML, `anchor: "clause-%h"` in YAML). It uses
+the same placeholder syntax and renderer as label templates — with `%self`
+bound to the element's rendered local label — and assigns each labeled
+element an anchor. Anchors are unique per document: the first occurrence
+keeps the rendered string and collisions take `-2`, `-3`, … in document
+order. An anchor that renders empty (or a labeller without `anchor`)
+assigns none. Every `Label` carries `anchor` (also in `Label::manifest()`
+and the manifest CLI output), `result.anchors_by_element_id()` is keyed
+like `labels_by_element_id`, and `relabel` recomputes anchors so the
+incremental result equals a fresh label of the edited tree.
+
+`kaleidl::lint_document(&tree)` lints a content tree without a profile —
+`missing_element_id` (warning), `duplicate_element_id`, `self_target` and
+`dangling_target` (errors) in depth-first pre-order, per element in that
+order — returning `DocumentFinding { code, severity, element, message }`.
+`kaleidl::document_lint_diagnostics(&findings)` maps them to the Precono
+codes `KALEIDL_MISSING_ELEMENT_ID`, `KALEIDL_DUPLICATE_ELEMENT_ID`,
+`KALEIDL_SELF_TARGET` and `KALEIDL_DANGLING_TARGET` with the
+`kaleidl.element` extension attribute, ready for `diagnostics_sarif`.
+
+`Engine::label_report(&tree)` labels without failing the whole run on a
+per-element error: planning failures yield an empty result and one
+element-less error; otherwise each failing element is recorded as a
+`LabelError { element, code, message }` (omitted from the result) and
+rendering continues for the rest, producing the same result as `label()`
+when no errors occur. `LabelError::diagnostic()` maps a failure onto its
+`KALEIDL_*` Precono diagnostic.
+
+The `kaleidl` CLI adds `diff OLD_PROFILE NEW_PROFILE DOCUMENT`
+(`--format text|json`, comparing assignment, reference, hierarchical and
+anchor per element id) and `lint-document DOCUMENT`
+(`--format text|json|sarif`).
+
 ## Profile validation
 
 `load_profile` / `load_yaml` / `load_lml` enforce the MN 112 "Validation"

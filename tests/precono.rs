@@ -620,3 +620,121 @@ fn profile_loading_emits_on_the_declared_channel_to_the_installed_handler() {
     assert!(kaleidl::log("kaleidl.profile", Level::Info, Some("manual"), None).is_some());
     assert_eq!(recording.events().len(), 2);
 }
+
+#[test]
+fn the_document_lint_codes_and_element_extension_are_declared() {
+    let profile = kaleidl::precono_profile();
+    let errors = precono::validate_profile(profile);
+    assert!(errors.is_empty(), "profile validation: {errors:?}");
+    for (code, severity) in [
+        ("KALEIDL_MISSING_ELEMENT_ID", "warning"),
+        ("KALEIDL_DUPLICATE_ELEMENT_ID", "error"),
+        ("KALEIDL_SELF_TARGET", "error"),
+        ("KALEIDL_DANGLING_TARGET", "error"),
+    ] {
+        let entry = &profile["codes"][code];
+        assert_eq!(entry["source"], "kaleidl", "{code} is a declared code");
+        assert_eq!(entry["default_severity"], severity, "{code}");
+        assert!(entry["summary"].is_string(), "{code} has a summary");
+    }
+    let extension = &profile["extensions"]["kaleidl.element"];
+    assert_eq!(extension["type"], "string");
+    assert_eq!(extension["applies_to"], serde_json::json!(["Diagnostic"]));
+    assert_eq!(extension["classification"], "public");
+}
+
+#[test]
+fn document_lint_findings_map_to_their_declared_codes_and_element_metadata() {
+    let element = |etype: &str, id: &str, target: Option<&str>| kaleidl::Element {
+        etype: etype.to_string(),
+        id: id.to_string(),
+        context: None,
+        definition: None,
+        number: None,
+        target: target.map(str::to_string),
+        children: Vec::new(),
+    };
+    let mut root = element("document", "doc", None);
+    root.add_child(element("clause", "loop", Some("loop")));
+    root.add_child(element("clause", "c1", Some("ghost")));
+    root.add_child(element("note", "", None));
+    root.add_child(element("clause", "dup", None));
+    root.add_child(element("clause", "dup", None));
+    let findings = kaleidl::lint_document(&root);
+    let diagnostics = kaleidl::document_lint_diagnostics(&findings);
+    assert_eq!(diagnostics.len(), findings.len());
+    for (finding, diagnostic) in findings.iter().zip(&diagnostics) {
+        assert_eq!(diagnostic.source, "kaleidl");
+        assert_eq!(diagnostic.message, finding.message);
+        assert_eq!(diagnostic.severity.as_str(), finding.severity);
+        assert_eq!(
+            diagnostic
+                .metadata
+                .as_ref()
+                .and_then(|metadata| metadata.get("kaleidl.element"))
+                .and_then(Value::as_str),
+            finding.element.as_deref()
+        );
+        assert_valid_diagnostic(diagnostic);
+    }
+    let codes: Vec<&str> = diagnostics.iter().map(|d| d.code.as_str()).collect();
+    for expected in [
+        "KALEIDL_SELF_TARGET",
+        "KALEIDL_DANGLING_TARGET",
+        "KALEIDL_MISSING_ELEMENT_ID",
+        "KALEIDL_DUPLICATE_ELEMENT_ID",
+    ] {
+        assert!(codes.contains(&expected), "{expected} in {codes:?}");
+    }
+    // SARIF goes through the existing helper.
+    let sarif = kaleidl::diagnostics_sarif(&diagnostics);
+    assert_eq!(sarif["version"], "2.1.0");
+    let rule_ids: Vec<&str> = sarif["runs"][0]["tool"]["driver"]["rules"]
+        .as_array()
+        .expect("rules")
+        .iter()
+        .filter_map(|rule| rule["id"].as_str())
+        .collect();
+    for expected in [
+        "KALEIDL_SELF_TARGET",
+        "KALEIDL_DANGLING_TARGET",
+        "KALEIDL_MISSING_ELEMENT_ID",
+        "KALEIDL_DUPLICATE_ELEMENT_ID",
+    ] {
+        assert!(rule_ids.contains(&expected), "{expected} in {rule_ids:?}");
+    }
+}
+
+#[test]
+fn label_error_diagnostics_carry_the_code_severity_message_and_element() {
+    let error = kaleidl::LabelError {
+        element: Some("r1".to_string()),
+        code: "KALEIDL_RESOLUTION_ERROR".to_string(),
+        message: "target reference names no labeled element: \"ghost\"".to_string(),
+    };
+    let diagnostic = error.diagnostic();
+    assert_eq!(diagnostic.code, "KALEIDL_RESOLUTION_ERROR");
+    assert_eq!(diagnostic.severity, Severity::Error);
+    assert_eq!(diagnostic.source, "kaleidl");
+    assert_eq!(diagnostic.message, error.message);
+    assert_eq!(
+        diagnostic
+            .metadata
+            .as_ref()
+            .and_then(|metadata| metadata.get("kaleidl.element"))
+            .and_then(Value::as_str),
+        Some("r1")
+    );
+    assert_eq!(diagnostic.classification, Some(Classification::Public));
+    assert_valid_diagnostic(&diagnostic);
+
+    let idless = kaleidl::LabelError {
+        element: None,
+        code: "KALEIDL_SEQUENCE_EXHAUSTED".to_string(),
+        message: "past the end".to_string(),
+    };
+    let diagnostic = idless.diagnostic();
+    assert_eq!(diagnostic.code, "KALEIDL_SEQUENCE_EXHAUSTED");
+    assert!(diagnostic.metadata.is_none());
+    assert_valid_diagnostic(&diagnostic);
+}

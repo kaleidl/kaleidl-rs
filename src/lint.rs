@@ -7,9 +7,10 @@
 //! labellers without a template, and profile sequences that shadow a
 //! built-in.
 
-use crate::{builtin_sequence, Instance, Profile};
+use crate::{builtin_sequence, Element, Instance, Profile};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashSet;
 
 /// One lint finding.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -252,4 +253,98 @@ impl Profile {
     pub fn lint(&self) -> Vec<Finding> {
         lint(self)
     }
+}
+
+/// One document lint finding (kaleidl/kaleidl-rs#136): a content tree
+/// checked without a profile.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DocumentFinding {
+    /// The check's stable code: `missing_element_id`,
+    /// `duplicate_element_id`, `self_target`, `dangling_target`.
+    pub code: String,
+    /// `error` — the tree cannot be labeled correctly as it stands;
+    /// `warning` — a house-style smell.
+    pub severity: String,
+    /// The element id the finding names, when it names one.
+    pub element: Option<String>,
+    pub message: String,
+}
+
+impl DocumentFinding {
+    /// The finding as `{code, severity, element, message}` JSON
+    /// (`element` null when None).
+    pub fn to_json(&self) -> Value {
+        serde_json::to_value(self).unwrap_or(Value::Null)
+    }
+}
+
+fn document_finding(
+    code: &str,
+    severity: &str,
+    element: Option<&str>,
+    message: String,
+) -> DocumentFinding {
+    DocumentFinding {
+        code: code.to_string(),
+        severity: severity.to_string(),
+        element: element.map(str::to_string),
+        message,
+    }
+}
+
+/// Lints a content tree without a profile (kaleidl/kaleidl-rs#136):
+/// every element in depth-first pre-order, and per element the findings
+/// in the fixed order `missing_element_id` (warning), `duplicate_element_id`
+/// (error), `self_target` (error), `dangling_target` (error).
+pub fn lint_document(tree: &Element) -> Vec<DocumentFinding> {
+    let ids: HashSet<&str> = tree
+        .iter()
+        .filter(|element| !element.id.is_empty())
+        .map(|element| element.id.as_str())
+        .collect();
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut findings = Vec::new();
+    for element in tree.iter() {
+        let id = element.id.as_str();
+        if id.is_empty() {
+            findings.push(document_finding(
+                "missing_element_id",
+                "warning",
+                None,
+                format!("Element of type '{}' has no id.", element.etype),
+            ));
+        } else if !seen.insert(id) {
+            findings.push(document_finding(
+                "duplicate_element_id",
+                "error",
+                Some(id),
+                format!("Element id '{id}' is used by more than one element."),
+            ));
+        }
+        let Some(target) = element.target.as_deref() else {
+            continue;
+        };
+        if !id.is_empty() && target == id {
+            findings.push(document_finding(
+                "self_target",
+                "error",
+                Some(id),
+                format!("Element '{id}' targets itself."),
+            ));
+        }
+        if !ids.contains(target) {
+            let message = if id.is_empty() {
+                format!("Element without id targets unknown element id '{target}'.")
+            } else {
+                format!("Element '{id}' targets unknown element id '{target}'.")
+            };
+            findings.push(document_finding(
+                "dangling_target",
+                "error",
+                if id.is_empty() { None } else { Some(id) },
+                message,
+            ));
+        }
+    }
+    findings
 }

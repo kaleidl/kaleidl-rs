@@ -122,7 +122,8 @@ fn label_format_manifest_prints_the_provenance_in_document_order() {
                 "hierarchical",
                 "sequence_value",
                 "position",
-                "labeller_id"
+                "labeller_id",
+                "anchor"
             ],
             "{id}"
         );
@@ -633,6 +634,391 @@ fn version_help_and_unknown_commands() {
     assert_eq!(output.status.code(), Some(2));
     assert!(
         stderr(&output).contains(r#"unknown command "frobnicate""#),
+        "{}",
+        stderr(&output)
+    );
+}
+
+// ---------------------------------------------------------------------------
+// diff / lint-document (kaleidl/kaleidl-rs#136)
+
+const ANCHOR_PROFILE: &str = "\
+schema: mn112/1
+instances:
+- name: DocContext
+  type: LabelContext
+  properties: { name: document }
+- name: ClauseLabeller
+  type: Labeller
+  properties:
+    id: clause_labeller
+    context: {ref: DocContext}
+    type: clause
+    sequence: {ref: DecimalNumericSequence}
+    template: [ref: ClauseTemplate]
+    global_template: [ref: ClauseGlobalTemplate]
+    anchor: \"clause-%h\"
+- name: ClauseTemplate
+  type: LabelTemplate
+  properties: { pattern: \"%n\" }
+- name: ClauseGlobalTemplate
+  type: LabelTemplate
+  properties: { pattern: \"Clause %n\" }
+";
+
+#[test]
+fn manifest_and_label_manifest_include_the_anchor() {
+    let dir = scratch_dir("manifest-anchor");
+    let profile = write(&dir, "anchor.yaml", ANCHOR_PROFILE);
+    let document = write(
+        &dir,
+        "document.json",
+        r#"{"root":{"type":"document","id":"doc","context":"DocContext",
+           "children":[{"type":"clause","id":"c1"},{"type":"clause","id":"c2"}]}}"#,
+    );
+    let manifest = run(&["manifest", &profile, &document]);
+    assert!(manifest.status.success(), "{}", stderr(&manifest));
+    let manifest_json: Value = serde_json::from_str(&stdout(&manifest)).expect("manifest JSON");
+    assert_eq!(manifest_json["c1"]["anchor"], "clause-1");
+    assert_eq!(manifest_json["c2"]["anchor"], "clause-2");
+    assert_eq!(manifest_json["c1"]["assignment"], "1");
+    assert_eq!(manifest_json["c2"]["reference"], "Clause 2");
+
+    let formatted = run(&["label", &profile, &document, "--format", "manifest"]);
+    assert!(formatted.status.success(), "{}", stderr(&formatted));
+    assert_eq!(stdout(&manifest), stdout(&formatted));
+
+    // The plain JSON label map keeps its two forms.
+    let labels = run(&["label", &profile, &document]);
+    assert!(labels.status.success(), "{}", stderr(&labels));
+    let map: Value = serde_json::from_str(&stdout(&labels)).expect("labels JSON");
+    assert_eq!(
+        map,
+        json!({
+            "c1": {"assignment": "1", "reference": "Clause 1"},
+            "c2": {"assignment": "2", "reference": "Clause 2"},
+        })
+    );
+}
+
+const DIFF_OLD: &str = "\
+schema: mn112/1
+instances:
+- name: DocContext
+  type: LabelContext
+  properties: { name: document }
+- name: ClauseLabeller
+  type: Labeller
+  properties:
+    id: clause_labeller
+    context: {ref: DocContext}
+    type: clause
+    sequence: {ref: DecimalNumericSequence}
+    template: [ref: ClauseTemplate]
+    global_template: [ref: ClauseGlobalTemplate]
+    anchor: \"a-%h\"
+- name: NoteLabeller
+  type: Labeller
+  properties:
+    id: note_labeller
+    context: {ref: DocContext}
+    type: note
+    template: [ref: NoteTemplate]
+    anchor: \"old-note\"
+- name: ClauseTemplate
+  type: LabelTemplate
+  properties: { pattern: \"%n\" }
+- name: ClauseGlobalTemplate
+  type: LabelTemplate
+  properties: { pattern: \"Clause %n\" }
+- name: NoteTemplate
+  type: LabelTemplate
+  properties: { pattern: \"NOTE\" }
+";
+
+const DIFF_NEW: &str = "\
+schema: mn112/1
+instances:
+- name: DocContext
+  type: LabelContext
+  properties: { name: document }
+- name: ClauseLabeller
+  type: Labeller
+  properties:
+    id: clause_labeller
+    context: {ref: DocContext}
+    type: clause
+    sequence: {ref: AlphaUpperNumericSequence}
+    template: [ref: ClauseTemplate]
+    global_template: [ref: ClauseGlobalTemplate]
+    anchor: \"b-%h\"
+- name: FigureLabeller
+  type: Labeller
+  properties:
+    id: fig_labeller
+    context: {ref: DocContext}
+    type: figure
+    sequence: {ref: DecimalNumericSequence}
+    template: [ref: ClauseTemplate]
+    global_template: [ref: FigureGlobalTemplate]
+    anchor: \"b-fig\"
+- name: ClauseTemplate
+  type: LabelTemplate
+  properties: { pattern: \"%n\" }
+- name: ClauseGlobalTemplate
+  type: LabelTemplate
+  properties: { pattern: \"Section %n\" }
+- name: FigureGlobalTemplate
+  type: LabelTemplate
+  properties: { pattern: \"Figure %n\" }
+";
+
+const DIFF_DOCUMENT: &str = r#"{
+  "root": {
+    "type": "document",
+    "id": "doc",
+    "context": "DocContext",
+    "children": [
+      {"type": "clause", "id": "c1"},
+      {"type": "note", "id": "n1"},
+      {"type": "figure", "id": "f1"},
+      {"type": "clause", "id": "c2"}
+    ]
+  }
+}"#;
+
+#[test]
+fn diff_reports_every_differing_field_in_document_then_old_only_order() {
+    let dir = scratch_dir("diff");
+    let old = write(&dir, "old.yaml", DIFF_OLD);
+    let new = write(&dir, "new.yaml", DIFF_NEW);
+    let document = write(&dir, "document.json", DIFF_DOCUMENT);
+
+    let output = run(&["diff", &old, &new, &document, "--format", "json"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let report: Value = serde_json::from_str(&stdout(&output)).expect("diff JSON");
+    let changes = report["changes"].as_array().expect("changes");
+    // New-profile plan order: c1, f1, c2; old-only ids follow: n1.
+    let ordering: Vec<(&str, &str)> = changes
+        .iter()
+        .map(|change| {
+            (
+                change["element"].as_str().unwrap(),
+                change["field"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        ordering,
+        [
+            ("c1", "assignment"),
+            ("c1", "reference"),
+            ("c1", "hierarchical"),
+            ("c1", "anchor"),
+            ("f1", "assignment"),
+            ("f1", "reference"),
+            ("f1", "hierarchical"),
+            ("f1", "anchor"),
+            ("c2", "assignment"),
+            ("c2", "reference"),
+            ("c2", "hierarchical"),
+            ("c2", "anchor"),
+            ("n1", "assignment"),
+            ("n1", "reference"),
+            ("n1", "anchor"),
+        ]
+    );
+    assert_eq!(
+        changes[0],
+        json!({"element": "c1", "field": "assignment", "old": "1", "new": "A"})
+    );
+    assert_eq!(
+        changes[1],
+        json!({"element": "c1", "field": "reference", "old": "Clause 1", "new": "Section A"})
+    );
+    assert_eq!(
+        changes[2],
+        json!({"element": "c1", "field": "hierarchical", "old": "1", "new": "A"})
+    );
+    assert_eq!(
+        changes[3],
+        json!({"element": "c1", "field": "anchor", "old": "a-1", "new": "b-A"})
+    );
+    // f1 is labeled only under the new profile: null on the old side.
+    assert_eq!(
+        changes[4],
+        json!({"element": "f1", "field": "assignment", "old": null, "new": "1"})
+    );
+    assert_eq!(
+        changes[5],
+        json!({"element": "f1", "field": "reference", "old": null, "new": "Figure 1"})
+    );
+    assert_eq!(
+        changes[6],
+        json!({"element": "f1", "field": "hierarchical", "old": null, "new": "1"})
+    );
+    assert_eq!(
+        changes[7],
+        json!({"element": "f1", "field": "anchor", "old": null, "new": "b-fig"})
+    );
+    // n1 is labeled only under the old profile: null on the new side;
+    // its hierarchical is null on both sides, so it does not appear.
+    assert_eq!(
+        changes[12],
+        json!({"element": "n1", "field": "assignment", "old": "NOTE", "new": null})
+    );
+    assert_eq!(
+        changes[13],
+        json!({"element": "n1", "field": "reference", "old": "NOTE", "new": null})
+    );
+    assert_eq!(
+        changes[14],
+        json!({"element": "n1", "field": "anchor", "old": "old-note", "new": null})
+    );
+    // The JSON change objects carry their keys in order.
+    let text = serde_json::to_string(&changes[0]).unwrap();
+    assert!(
+        text.starts_with(r#"{"element":"c1","field":"assignment","old":"1","new":"A"}"#),
+        "{text}"
+    );
+
+    let output = run(&["diff", &old, &new, &document]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let lines: Vec<String> = stdout(&output).lines().map(str::to_string).collect();
+    assert_eq!(lines.len(), 15);
+    assert_eq!(lines[0], "c1\tassignment\t1\tA");
+    assert_eq!(lines[4], "f1\tassignment\t\t1");
+    assert_eq!(lines[12], "n1\tassignment\tNOTE\t");
+    assert_eq!(lines[14], "n1\tanchor\told-note\t");
+}
+
+#[test]
+fn diff_of_a_profile_with_itself_has_no_changes() {
+    let dir = scratch_dir("diff-same");
+    let profile = write(&dir, "profile.yaml", DIFF_OLD);
+    let document = write(&dir, "document.json", DIFF_DOCUMENT);
+    let output = run(&["diff", &profile, &profile, &document, "--format", "json"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let report: Value = serde_json::from_str(&stdout(&output)).expect("diff JSON");
+    assert_eq!(report, json!({"changes": []}));
+
+    let output = run(&["diff", &profile, &profile, &document]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).is_empty());
+
+    let output = run(&["diff", &profile, &profile]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("usage: kaleidl diff"),
+        "{}",
+        stderr(&output)
+    );
+
+    let output = run(&["diff", &profile, &profile, &document, "--format", "yaml"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stderr(&output).contains("invalid argument: --format yaml"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+const LINT_DOCUMENT: &str = r#"{
+  "root": {
+    "type": "document",
+    "id": "doc",
+    "children": [
+      {"type": "clause", "id": "loop", "target": "loop"},
+      {"type": "clause", "id": "c1", "target": "ghost"},
+      {"type": "note", "id": ""},
+      {"type": "clause", "id": "dup"},
+      {"type": "note", "id": "dup"}
+    ]
+  }
+}"#;
+
+#[test]
+fn lint_document_prints_text_json_and_sarif() {
+    let dir = scratch_dir("lint-document");
+    let path = write(&dir, "document.json", LINT_DOCUMENT);
+
+    let output = run(&["lint-document", &path]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let lines: Vec<String> = stdout(&output).lines().map(str::to_string).collect();
+    assert_eq!(
+        lines,
+        [
+            "self_target\terror\tloop\tElement 'loop' targets itself.",
+            "dangling_target\terror\tc1\tElement 'c1' targets unknown element id 'ghost'.",
+            "missing_element_id\twarning\t\tElement of type 'note' has no id.",
+            "duplicate_element_id\terror\tdup\tElement id 'dup' is used by more than one element.",
+        ]
+    );
+
+    let output = run(&["lint-document", &path, "--format", "json"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let findings: Value = serde_json::from_str(&stdout(&output)).expect("findings JSON");
+    let array = findings.as_array().expect("an array of findings");
+    assert_eq!(array.len(), 4);
+    assert_eq!(
+        array[0],
+        json!({
+            "code": "self_target",
+            "severity": "error",
+            "element": "loop",
+            "message": "Element 'loop' targets itself.",
+        })
+    );
+    assert_eq!(
+        array[2],
+        json!({
+            "code": "missing_element_id",
+            "severity": "warning",
+            "element": null,
+            "message": "Element of type 'note' has no id.",
+        })
+    );
+
+    let output = run(&["lint-document", &path, "--format", "sarif"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let sarif: Value = serde_json::from_str(&stdout(&output)).expect("SARIF JSON");
+    assert_eq!(sarif["version"], "2.1.0");
+    assert_eq!(sarif["runs"][0]["tool"]["driver"]["name"], "precono");
+    let rule_ids: Vec<&str> = sarif["runs"][0]["tool"]["driver"]["rules"]
+        .as_array()
+        .expect("rules")
+        .iter()
+        .filter_map(|rule| rule["id"].as_str())
+        .collect();
+    for expected in [
+        "KALEIDL_SELF_TARGET",
+        "KALEIDL_DANGLING_TARGET",
+        "KALEIDL_MISSING_ELEMENT_ID",
+        "KALEIDL_DUPLICATE_ELEMENT_ID",
+    ] {
+        assert!(rule_ids.contains(&expected), "{expected} in {rule_ids:?}");
+    }
+    let results = sarif["runs"][0]["results"].as_array().expect("results");
+    assert_eq!(results.len(), 4);
+    assert_eq!(results[0]["ruleId"], "KALEIDL_SELF_TARGET");
+    assert_eq!(results[2]["ruleId"], "KALEIDL_MISSING_ELEMENT_ID");
+
+    // A clean document has no findings and still exits 0.
+    let clean_path = document();
+    let clean = run(&["lint-document", &clean_path]);
+    assert!(clean.status.success(), "{}", stderr(&clean));
+    assert!(stdout(&clean).is_empty());
+    let clean_json = run(&["lint-document", &clean_path, "--format", "json"]);
+    assert!(clean_json.status.success(), "{}", stderr(&clean_json));
+    assert_eq!(
+        serde_json::from_str::<Value>(&stdout(&clean_json)).unwrap(),
+        json!([])
+    );
+
+    let output = run(&["lint-document"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("usage: kaleidl lint-document"),
         "{}",
         stderr(&output)
     );

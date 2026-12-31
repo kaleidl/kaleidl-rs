@@ -9,7 +9,9 @@
 //! profile form; `to-lml` prints a profile's canonical LML; `validate`
 //! loads profiles; `lint` reports profile findings; `manifest` prints
 //! every label's provenance; `relabel` runs the incremental-relabel
-//! check; `version` prints the core version.
+//! check; `diff` compares the labels and anchors two profiles give the
+//! same document; `lint-document` lints the content tree without a
+//! profile; `version` prints the core version.
 //!
 //! No new dependencies: arguments parse with `std::env` like the other
 //! bins. A profile path ending in `.yaml` or `.yml` parses as YAML,
@@ -36,7 +38,7 @@ const USAGE: &str = concat!(
     "      label the document tree with the profile; prints the labels\n",
     "      keyed by element id (assignment and reference); manifest adds\n",
     "      each label's provenance: hierarchical path, sequence_value,\n",
-    "      position and labeller_id; --compiled reads a compiled profile\n",
+    "      position, labeller_id and anchor; --compiled reads a compiled profile\n",
     "  verify [--labels FILE] [--catalog FILE] [--format text|json] [--compiled] PROFILE DOCUMENT\n",
     "      re-label the document and check the labels the document\n",
     "      carries — each element's \"label\" (or \"kaleidl-assignment\" /\n",
@@ -60,13 +62,22 @@ const USAGE: &str = concat!(
     "      --format json; exits 1 on any \"error\" finding\n",
     "  manifest [--catalog FILE] [--compiled] PROFILE DOCUMENT\n",
     "      print every label's provenance (hierarchical path,\n",
-    "      sequence_value, position and labeller_id) keyed by element id,\n",
-    "      in document order\n",
+    "      sequence_value, position, labeller_id and anchor) keyed by\n",
+    "      element id, in document order\n",
     "  relabel [--catalog FILE] [--compiled] [--manifest] PROFILE DOCUMENT\n",
     "      label the document, apply the fuzzer's deterministic edit to\n",
     "      its root, relabel through Session::relabel and hold the result\n",
     "      to a full label of the edited tree; prints the edited\n",
     "      document's labels map, or the manifest with --manifest\n",
+    "  diff [--format text|json] OLD_PROFILE NEW_PROFILE DOCUMENT\n",
+    "      label the document under both profiles and report every element\n",
+    "      id whose assignment, reference, hierarchical label or anchor\n",
+    "      differs; --format json prints {\"changes\": [...]} with element,\n",
+    "      field, old and new; text prints element<TAB>field<TAB>old<TAB>new\n",
+    "  lint-document [--format text|json|sarif] DOCUMENT\n",
+    "      lint the content tree without a profile: missing or duplicate\n",
+    "      element ids, self and dangling targets; text prints one finding\n",
+    "      per line (code, severity, element, message)\n",
     "  version\n",
     "      the core version\n",
     "\n",
@@ -87,6 +98,10 @@ const MANIFEST_USAGE: &str =
     "usage: kaleidl manifest [--catalog FILE] [--compiled] PROFILE DOCUMENT";
 const RELABEL_USAGE: &str =
     "usage: kaleidl relabel [--catalog FILE] [--compiled] [--manifest] PROFILE DOCUMENT";
+const DIFF_USAGE: &str =
+    "usage: kaleidl diff [--format text|json] OLD_PROFILE NEW_PROFILE DOCUMENT";
+const LINT_DOCUMENT_USAGE: &str =
+    "usage: kaleidl lint-document [--format text|json|sarif] DOCUMENT";
 
 /// A CLI-level failure: its message prints as `kaleidl: <message>` and
 /// the process exits with `status` (2 for a usage error, 1 for a
@@ -140,6 +155,8 @@ fn run(args: &[String]) -> std::result::Result<i32, Failure> {
         "lint" => cmd_lint(rest),
         "manifest" => cmd_manifest(rest),
         "relabel" => cmd_relabel(rest),
+        "diff" => cmd_diff(rest),
+        "lint-document" => cmd_lint_document(rest),
         "version" | "--version" | "-v" => cmd_version(),
         "help" | "--help" | "-h" => {
             print!("{USAGE}");
@@ -953,6 +970,172 @@ fn cmd_relabel(args: &[String]) -> std::result::Result<i32, Failure> {
             }
         }
         println!("{}", Value::Object(out));
+    }
+    Ok(0)
+}
+
+// ---------------------------------------------------------------------------
+// diff (kaleidl/kaleidl-rs#136) / lint-document
+
+/// The ids of `labels` in `result`'s plan (document) order: a repeated
+/// id keeps its first position. With `exclude`, ids present there are
+/// skipped (the old-only ids that follow the new profile's).
+fn plan_order_ids(
+    result: &LabelResult,
+    labels: &HashMap<String, Label>,
+    exclude: Option<&HashMap<String, Label>>,
+) -> Vec<String> {
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut ids = Vec::new();
+    for label in result.iter() {
+        let Some(id) = label.content_element.as_deref().filter(|id| !id.is_empty()) else {
+            continue;
+        };
+        if !labels.contains_key(id) {
+            continue;
+        }
+        if exclude.is_some_and(|other| other.contains_key(id)) {
+            continue;
+        }
+        if seen.insert(id) {
+            ids.push(id.to_string());
+        }
+    }
+    ids
+}
+
+/// Every differing field of every element id: new-profile plan order,
+/// then the ids only the old profile labels in old-profile order;
+/// per id the fields in the order assignment, reference, hierarchical,
+/// anchor, only the differing ones.
+fn diff_changes(old: &LabelResult, new: &LabelResult) -> Vec<Value> {
+    let old_labels = old.labels_by_element_id();
+    let new_labels = new.labels_by_element_id();
+    let old_anchors = old.anchors_by_element_id();
+    let new_anchors = new.anchors_by_element_id();
+    let mut ids = plan_order_ids(new, new_labels, None);
+    ids.extend(plan_order_ids(old, old_labels, Some(new_labels)));
+    let mut changes = Vec::new();
+    for id in ids {
+        let old_label = old_labels.get(&id);
+        let new_label = new_labels.get(&id);
+        let mut compare = |field: &str, old_value: Option<&str>, new_value: Option<&str>| {
+            if old_value != new_value {
+                changes.push(serde_json::json!({
+                    "element": id,
+                    "field": field,
+                    "old": old_value,
+                    "new": new_value,
+                }));
+            }
+        };
+        compare(
+            "assignment",
+            old_label.map(|label| label.value.as_str()),
+            new_label.map(|label| label.value.as_str()),
+        );
+        compare(
+            "reference",
+            old_label.map(|label| label.reference.as_str()),
+            new_label.map(|label| label.reference.as_str()),
+        );
+        compare(
+            "hierarchical",
+            old_label.and_then(|label| label.hierarchical.as_deref()),
+            new_label.and_then(|label| label.hierarchical.as_deref()),
+        );
+        compare(
+            "anchor",
+            old_anchors.get(&id).map(String::as_str),
+            new_anchors.get(&id).map(String::as_str),
+        );
+    }
+    changes
+}
+
+/// A JSON field rendered the way the text formats write a null: empty.
+fn text_cell(value: &Value) -> String {
+    match value {
+        Value::Null => String::new(),
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+
+fn cmd_diff(args: &[String]) -> std::result::Result<i32, Failure> {
+    let parsed = InputArgs::parse(args, &["--format"])?;
+    if parsed.help {
+        println!("{DIFF_USAGE}");
+        return Ok(0);
+    }
+    let format = parsed.format_or(&["text", "json"], "text")?;
+    if parsed.positional.len() != 3 {
+        return Err(usage(DIFF_USAGE));
+    }
+    let old_path = parsed.positional[0].as_str();
+    let new_path = parsed.positional[1].as_str();
+    let document_path = parsed.positional[2].as_str();
+    let document = read_json(document_path)?;
+    let tree = parse_element(document_root(&document))?;
+    let mut results: Vec<LabelResult> = Vec::new();
+    for profile_path in [old_path, new_path] {
+        let profile = load_profile_arg(profile_path, false)?;
+        let mut engine =
+            Engine::new(profile, HashMap::new()).map_err(|err| fail(err.to_string()))?;
+        engine.label(&tree).map_err(|err| fail(err.to_string()))?;
+        results.push(engine.result().clone());
+    }
+    let changes = diff_changes(&results[0], &results[1]);
+    if format == "json" {
+        println!("{}", serde_json::json!({ "changes": changes }));
+    } else {
+        for change in &changes {
+            println!(
+                "{}\t{}\t{}\t{}",
+                change["element"].as_str().unwrap_or(""),
+                change["field"].as_str().unwrap_or(""),
+                text_cell(&change["old"]),
+                text_cell(&change["new"])
+            );
+        }
+    }
+    Ok(0)
+}
+
+fn cmd_lint_document(args: &[String]) -> std::result::Result<i32, Failure> {
+    let parsed = InputArgs::parse(args, &["--format"])?;
+    if parsed.help {
+        println!("{LINT_DOCUMENT_USAGE}");
+        return Ok(0);
+    }
+    let format = parsed.format_or(&["text", "json", "sarif"], "text")?;
+    if parsed.positional.len() != 1 {
+        return Err(usage(LINT_DOCUMENT_USAGE));
+    }
+    let document = read_json(&parsed.positional[0])?;
+    let tree = parse_element(document_root(&document))?;
+    let findings = kaleidl::lint_document(&tree);
+    match format.as_str() {
+        "json" => {
+            let values: Vec<Value> = findings.iter().map(|finding| finding.to_json()).collect();
+            println!("{}", Value::Array(values));
+        }
+        "sarif" => {
+            let diagnostics = kaleidl::document_lint_diagnostics(&findings);
+            let sarif = kaleidl::diagnostics_sarif(&diagnostics);
+            println!("{}", sarif);
+        }
+        _ => {
+            for finding in &findings {
+                println!(
+                    "{}\t{}\t{}\t{}",
+                    finding.code,
+                    finding.severity,
+                    finding.element.as_deref().unwrap_or(""),
+                    finding.message
+                );
+            }
+        }
     }
     Ok(0)
 }
