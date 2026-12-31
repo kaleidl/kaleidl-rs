@@ -5,6 +5,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Wasm exports for the conformance kit (kaleidl/kaleidl-rs#148):
+  `lint_document_json(document_json)` returns the document-lint findings
+  array (`code`, `severity`, `element`, `message`) in the exact shape
+  and order of `vectors/expected/document-lint.json`, and
+  `label_report_json(profile_source, document_json, labels_json)`
+  returns the `{labels, anchors, errors}` report in the shape of
+  `vectors/expected/label-report.json`; the `manifest` output carries
+  the `anchor` member, so the anchors-tree manifest and the derived
+  anchors map pass for wasm.
+
 ### Changed
 
 - Vectors at kaleidl-testsuite v0.1.12 (the Metanorma flavor profile

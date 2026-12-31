@@ -21,12 +21,19 @@
 //! * [`load_cldr_data_text`] / [`set_cldr_artifact`] — the CLDR package
 //!   installed from memory, so plural selectors resolve in the browser
 //!   (kaleidl/kaleidl-rs#102)
+//! * [`lint_document_json`] — the document-lint findings array
+//!   (`missing_element_id`, `duplicate_element_id`, `self_target`,
+//!   `dangling_target`) in the testsuite's `document-lint.json` shape
+//!   (kaleidl/kaleidl-rs#148)
+//! * [`label_report_json`] — the error-tolerant labeling report
+//!   `{ "labels", "anchors", "errors" }` in the testsuite's
+//!   `label-report.json` shape (kaleidl/kaleidl-rs#148)
 //!
 //! Build: `cargo build --manifest-path wasm/Cargo.toml --target
 //! wasm32-unknown-unknown --release`. The JSON helpers are plain Rust
 //! and are exercised by `cargo test --manifest-path wasm/Cargo.toml`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use wasm_bindgen::prelude::*;
 
@@ -159,6 +166,70 @@ fn manifest_compiled_json(
     manifest_json(profile, document_json, labels_json)
 }
 
+/// Pretty-printed JSON with a trailing newline, the form the core's
+/// probes and `manifest` bin print.
+fn pretty_json(value: &serde_json::Value) -> Result<String, String> {
+    let mut text = serde_json::to_string_pretty(value).map_err(|err| err.to_string())?;
+    text.push('\n');
+    Ok(text)
+}
+
+fn lint_document_output(document_json: &str) -> Result<String, String> {
+    let tree = parse_document(document_json)?;
+    let findings: Vec<serde_json::Value> = kaleidl::lint_document(&tree)
+        .iter()
+        .map(kaleidl::DocumentFinding::to_json)
+        .collect();
+    pretty_json(&serde_json::Value::Array(findings))
+}
+
+fn label_report_output(
+    profile: kaleidl::Profile,
+    document_json: &str,
+    labels_json: Option<&str>,
+) -> Result<String, String> {
+    let tree = parse_document(document_json)?;
+    let labels = parse_labels(labels_json)?;
+    let mut engine = kaleidl::Engine::new(profile, labels).map_err(|err| err.to_string())?;
+    let report = engine.label_report(&tree);
+    let labels_by_id = report.result.labels_by_element_id();
+    let anchors = report.result.anchors_by_element_id();
+    let mut labeled = serde_json::Map::new();
+    let mut anchor_map = serde_json::Map::new();
+    let mut seen: HashSet<&str> = HashSet::new();
+    for element in tree.iter() {
+        if element.id.is_empty() || !seen.insert(element.id.as_str()) {
+            continue;
+        }
+        if let Some(label) = labels_by_id.get(&element.id) {
+            labeled.insert(
+                element.id.clone(),
+                serde_json::json!({
+                    "assignment": label.value,
+                    "reference": label.reference,
+                }),
+            );
+            if let Some(anchor) = anchors.get(&element.id) {
+                anchor_map.insert(
+                    element.id.clone(),
+                    serde_json::Value::String(anchor.clone()),
+                );
+            }
+        }
+    }
+    let errors: Vec<serde_json::Value> = report
+        .errors
+        .iter()
+        .map(kaleidl::LabelError::to_json)
+        .collect();
+    let out = serde_json::json!({
+        "labels": serde_json::Value::Object(labeled),
+        "anchors": serde_json::Value::Object(anchor_map),
+        "errors": errors,
+    });
+    pretty_json(&out)
+}
+
 /// A compiled profile for the browser (kaleidl/kaleidl-rs#86,
 /// kaleidl/kaleidl-rs#92): the cache form of the profile source — the
 /// grammar is skipped on every later [`label_compiled`] /
@@ -237,8 +308,9 @@ pub fn profile_to_lml(profile_source: &str) -> Result<String, JsValue> {
 
 /// The label manifest of a labeled document — every labeled element's
 /// full record (`assignment`, `reference`, `hierarchical`,
-/// `sequence_value`, `position`, `labeller_id`) keyed by element id, in
-/// document order (kaleidl/kaleidl-rs#85); same inputs as [`label`].
+/// `sequence_value`, `position`, `labeller_id`, `anchor`) keyed by
+/// element id, in document order (kaleidl/kaleidl-rs#85, #136); same
+/// inputs as [`label`].
 #[wasm_bindgen]
 pub fn manifest(
     profile: &str,
@@ -247,6 +319,33 @@ pub fn manifest(
 ) -> Result<String, JsValue> {
     let profile = load_profile_source(profile).map_err(js_error)?;
     manifest_json(profile, document_json, labels_json.as_deref()).map_err(js_error)
+}
+
+/// Lints a content tree without a profile (kaleidl/kaleidl-rs#148): the
+/// `lint_document` findings array — `{code, severity, element, message}`
+/// — in depth-first pre-order and the core's per-element rule order, the
+/// exact shape and order of the testsuite's
+/// `vectors/expected/document-lint.json`. The document is the same
+/// `{ "root": element }` (or bare element) JSON [`label`] takes.
+#[wasm_bindgen]
+pub fn lint_document_json(document_json: &str) -> Result<String, JsValue> {
+    lint_document_output(document_json).map_err(js_error)
+}
+
+/// Error-tolerant labeling (kaleidl/kaleidl-rs#148): the
+/// `Engine::label_report` outcome `{ "labels", "anchors", "errors" }` —
+/// the labels and anchors of the elements that rendered, keyed by
+/// element id in document order, and the errors in document/plan order —
+/// the exact shape of `vectors/expected/label-report.json`; same inputs
+/// as [`label`].
+#[wasm_bindgen]
+pub fn label_report_json(
+    profile_source: &str,
+    document_json: &str,
+    labels_json: Option<String>,
+) -> Result<String, JsValue> {
+    let profile = load_profile_source(profile_source).map_err(js_error)?;
+    label_report_output(profile, document_json, labels_json.as_deref()).map_err(js_error)
 }
 
 fn session_new(
@@ -377,6 +476,118 @@ mod tests {
         assert_eq!(got["scope"]["sequence_value"], "1");
         assert_eq!(got["scope"]["position"], 1);
         assert_eq!(got["scope"]["labeller_id"], "clause_labeller");
+    }
+
+    #[test]
+    fn the_manifest_carries_anchor_members_and_derives_the_anchors_map() {
+        let expected: serde_json::Value = serde_json::from_str(&read(&format!(
+            "{}/expected/anchors-tree-manifest.json",
+            vectors()
+        )))
+        .unwrap();
+        let expected_anchors: serde_json::Value = serde_json::from_str(&read(&format!(
+            "{}/expected/anchors-tree-anchors.json",
+            vectors()
+        )))
+        .unwrap();
+        let document = read(&format!("{}/documents/anchors-tree.json", vectors()));
+        for profile in ["lml", "yaml"] {
+            let source = read(&format!(
+                "{}/profiles/anchors_label_style.{profile}",
+                vectors()
+            ));
+            let loaded = load_profile_source(&source).expect("profile loads");
+            let out = manifest_json(loaded, &document, None).expect("manifest runs");
+            let got: serde_json::Value = serde_json::from_str(&out).unwrap();
+            assert_eq!(got, expected, "profile realization {profile}");
+            let anchors: serde_json::Map<String, serde_json::Value> = got
+                .as_object()
+                .expect("an object")
+                .iter()
+                .map(|(id, entry)| {
+                    let anchor = entry
+                        .get("anchor")
+                        .unwrap_or_else(|| panic!("{id} carries no anchor member"));
+                    (id.clone(), anchor.clone())
+                })
+                .filter(|(_, anchor)| anchor.is_string())
+                .collect();
+            assert_eq!(serde_json::Value::Object(anchors), expected_anchors);
+        }
+    }
+
+    #[test]
+    fn lint_document_json_matches_the_document_lint_vector_for_root_and_bare_documents() {
+        let expected: serde_json::Value =
+            serde_json::from_str(&read(&format!("{}/expected/document-lint.json", vectors())))
+                .unwrap();
+        let document = read(&format!("{}/documents/document-lint-tree.json", vectors()));
+        let out = lint_document_output(&document).expect("lint runs");
+        let got: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(got, expected);
+        for finding in got.as_array().expect("an array") {
+            let keys: Vec<&str> = finding
+                .as_object()
+                .expect("a finding object")
+                .keys()
+                .map(String::as_str)
+                .collect();
+            assert_eq!(keys, ["code", "severity", "element", "message"]);
+        }
+        // The bare element form: the same tree without the `root` envelope.
+        let parsed: serde_json::Value = serde_json::from_str(&document).unwrap();
+        let bare = parsed["root"].to_string();
+        let out = lint_document_output(&bare).expect("lint runs on a bare element");
+        let got: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(got, expected);
+    }
+
+    #[test]
+    fn label_report_json_matches_the_label_report_vector_for_root_and_bare_documents() {
+        let expected: serde_json::Value =
+            serde_json::from_str(&read(&format!("{}/expected/label-report.json", vectors())))
+                .unwrap();
+        let document = read(&format!("{}/documents/label-report-tree.json", vectors()));
+        for profile in ["lml", "yaml"] {
+            let source = read(&format!(
+                "{}/profiles/anchors_label_style.{profile}",
+                vectors()
+            ));
+            let loaded = load_profile_source(&source).expect("profile loads");
+            let out = label_report_output(loaded, &document, None).expect("report runs");
+            let got: serde_json::Value = serde_json::from_str(&out).unwrap();
+            assert_eq!(got, expected, "profile realization {profile}");
+        }
+        // The bare element form: the same tree without the `root` envelope.
+        let parsed: serde_json::Value = serde_json::from_str(&document).unwrap();
+        let bare = parsed["root"].to_string();
+        let source = read(&format!("{}/profiles/anchors_label_style.lml", vectors()));
+        let loaded = load_profile_source(&source).expect("profile loads");
+        let out = label_report_output(loaded, &bare, None).expect("report runs on a bare element");
+        let got: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(got, expected);
+    }
+
+    #[test]
+    fn label_report_json_without_errors_equals_the_labels_and_anchors_maps() {
+        let expected_labels: serde_json::Value = serde_json::from_str(&read(&format!(
+            "{}/expected/anchors-tree-labels.json",
+            vectors()
+        )))
+        .unwrap();
+        let expected_anchors: serde_json::Value = serde_json::from_str(&read(&format!(
+            "{}/expected/anchors-tree-anchors.json",
+            vectors()
+        )))
+        .unwrap();
+        let source = read(&format!("{}/profiles/anchors_label_style.lml", vectors()));
+        let document = read(&format!("{}/documents/anchors-tree.json", vectors()));
+        let loaded = load_profile_source(&source).expect("profile loads");
+        let out = label_report_output(loaded, &document, None).expect("report runs");
+        let got: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(got["labels"], expected_labels);
+        assert_eq!(got["anchors"], expected_anchors);
+        assert_eq!(got["errors"], serde_json::json!([]));
     }
 
     #[test]
@@ -514,5 +725,12 @@ mod tests {
     fn a_broken_profile_is_an_error() {
         assert!(load_profile_source("not a profile").is_err());
         assert!(load_profile_source("schema: mn112/2\ninstances: []\n").is_err());
+        assert!(lint_document_output("not a document").is_err());
+        let profile = load_profile_source(&read(&format!(
+            "{}/profiles/anchors_label_style.lml",
+            vectors()
+        )))
+        .expect("profile loads");
+        assert!(label_report_output(profile, "not a document", None).is_err());
     }
 }

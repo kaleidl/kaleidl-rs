@@ -201,9 +201,13 @@ core, JSON in and JSON out in the testsuite vectors' shapes. `label(profile,
 document_json, labels_json?)` returns the labels map keyed by element id
 (`assignment` and `reference`), `manifest(profile, document_json,
 labels_json?)` every label's full record (assignment, reference,
-hierarchical path, sequence value, position, labeller id), `profile_to_lml(profile)` the canonical
-LML realization, `version()` the core version; the profile source is LML
-or the YAML realization. Build with
+hierarchical path, sequence value, position, labeller id, anchor),
+`profile_to_lml(profile)` the canonical LML realization,
+`lint_document_json(document_json)` the document-lint findings array
+(`code`, `severity`, `element`, `message`), `label_report_json(profile,
+document_json, labels_json?)` the error-tolerant report `{labels,
+anchors, errors}`, `version()` the core version; the profile source is
+LML or the YAML realization. Build with
 `cargo build --manifest-path wasm/Cargo.toml --release --target wasm32-unknown-unknown`;
 `cargo test --manifest-path wasm/Cargo.toml` runs the JSON helpers
 natively against the golden vectors.
