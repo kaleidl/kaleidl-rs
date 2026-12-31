@@ -27,6 +27,8 @@ pkg.version();                                       // the core version
 pkg.label(profileText, documentJson, labelsJson);    // labels map JSON by element id
 pkg.manifest(profileText, documentJson, labelsJson); // every label's full record (see below)
 pkg.profile_to_lml(profileText);                     // canonical LML realization
+pkg.lint_document_json(documentJson);                // document-lint findings array
+pkg.label_report_json(profileText, documentJson, labelsJson); // { labels, anchors, errors }
 
 // Compile once, label many (kaleidl/kaleidl-rs#92): the compiled text
 // carries the `kaleidl-profile-compiled/1` envelope; the grammar is skipped.
@@ -59,11 +61,25 @@ pkg.set_cldr_artifact("plural-rules.json", text);     // one artifact per manife
 * `compile_profile` / `label_compiled` / `manifest_compiled` — the compiled-profile cache (kaleidl/kaleidl-rs#86, kaleidl/kaleidl-rs#92): the same bytes the core's `profile_to_compiled` writes, so a browser compiles once (an LML edit no longer pays the grammar) and labels each document or edit from the compiled text; a foreign schema tag or an invalid cache is refused exactly as in Rust
 * `manifest` takes the same inputs and returns the label manifest
   (kaleidl/kaleidl-rs#85): `{ "id": { "assignment", "reference",
-  "hierarchical", "sequence_value", "position", "labeller_id" } }` keyed
-  by element id in document order — the provenance behind each label
-  (the ancestor-chain path, the raw sequence value, the 1-based
-  position, the assigning labeller), the same record the `manifest` bin
-  and the Ruby CLI's `--format manifest` print
+  "hierarchical", "sequence_value", "position", "labeller_id",
+  "anchor" } }` keyed by element id in document order — the provenance
+  behind each label (the ancestor-chain path, the raw sequence value,
+  the 1-based position, the assigning labeller, the element's anchor
+  or null), the same record the `manifest` bin and the Ruby CLI's
+  `--format manifest` print
+* `lint_document_json(documentJson)` lints the content tree without a
+  profile (kaleidl/kaleidl-rs#148): the findings array
+  `[{ "code", "severity", "element", "message" }]` — `missing_element_id`,
+  `duplicate_element_id`, `self_target`, `dangling_target` — in
+  depth-first pre-order and the core's per-element rule order, the
+  exact shape and order of `vectors/expected/document-lint.json`
+* `label_report_json(profileText, documentJson, labelsJson)` runs the
+  error-tolerant labeling (kaleidl/kaleidl-rs#148): the report
+  `{ "labels": { "id": { "assignment", "reference" } }, "anchors":
+  { "id": "anchor" }, "errors": [{ "element", "code", "message" }] }`
+  — the labels and anchors of the elements that rendered, in document
+  order, and the errors in document/plan order — the exact shape of
+  `vectors/expected/label-report.json`
 
 ## npm distribution
 
