@@ -7,6 +7,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Convention profile library CLI (kaleidl/kaleidl-rs#139):
+  `kaleidl profile list [--json]` lists the seven convention profiles
+  vendored from kaleidl/kaleidl-testsuite `data/conventions.json`
+  (`kaleidl-conventions/1`: `ietf-rfc`, `ieee-sa`, `legal`, `patents`,
+  `academic`, `book`, `markdown-docs`), as `<id>\t<title>\t<description>`
+  lines or a JSON array of `{id, title, description}` in catalogue order;
+  `kaleidl init <convention> [--format lml|yaml] [--out FILE]` writes a
+  convention's LML source (default) or YAML realization to FILE or
+  stdout, exiting 2 with the valid ids on an unknown convention.
 - C ABI and language bindings (kaleidl/kaleidl-rs#138): the standalone
   `kaleidl-c` crate under `c-abi/` exposes `kaleidl_version`,
   `kaleidl_call` (one dispatcher over the `label`, `manifest`, `verify`,

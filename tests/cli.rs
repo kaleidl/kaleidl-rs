@@ -1023,3 +1023,161 @@ fn lint_document_prints_text_json_and_sarif() {
         stderr(&output)
     );
 }
+
+// ---------------------------------------------------------------------------
+// profile list / init (kaleidl/kaleidl-rs#139): the convention profile
+// library vendored from kaleidl/kaleidl-testsuite.
+
+const CONVENTION_IDS: [&str; 7] = [
+    "ietf-rfc",
+    "ieee-sa",
+    "legal",
+    "patents",
+    "academic",
+    "book",
+    "markdown-docs",
+];
+
+#[test]
+fn profile_list_prints_the_seven_conventions_as_text_and_json() {
+    let output = run(&["profile", "list"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stderr(&output).is_empty(), "{}", stderr(&output));
+    let lines: Vec<Vec<String>> = stdout(&output)
+        .lines()
+        .map(|line| line.split('\t').map(str::to_string).collect())
+        .collect();
+    assert_eq!(lines.len(), CONVENTION_IDS.len(), "{}", stdout(&output));
+    let ids: Vec<&str> = lines.iter().map(|fields| fields[0].as_str()).collect();
+    assert_eq!(ids, CONVENTION_IDS);
+    for fields in &lines {
+        assert_eq!(fields.len(), 3, "{fields:?}");
+        assert!(!fields[1].is_empty(), "title empty for {}", fields[0]);
+        assert!(!fields[2].is_empty(), "description empty for {}", fields[0]);
+    }
+
+    let output = run(&["profile", "list", "--json"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let entries: Value =
+        serde_json::from_str(&stdout(&output)).expect("profile list --json is JSON");
+    let entries = entries.as_array().expect("profile list --json is an array");
+    assert_eq!(entries.len(), CONVENTION_IDS.len());
+    for (entry, (id, fields)) in entries.iter().zip(CONVENTION_IDS.iter().zip(lines.iter())) {
+        assert_eq!(entry["id"], *id);
+        assert_eq!(entry["title"], fields[1]);
+        assert_eq!(entry["description"], fields[2]);
+        let object = entry.as_object().expect("a JSON object");
+        assert_eq!(object.len(), 3, "{entry}");
+        assert!(object.contains_key("id"));
+        assert!(object.contains_key("title"));
+        assert!(object.contains_key("description"));
+    }
+}
+
+#[test]
+fn profile_requires_the_list_subcommand() {
+    let output = run(&["profile"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("usage: kaleidl profile list"),
+        "{}",
+        stderr(&output)
+    );
+
+    let output = run(&["profile", "show"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("unknown profile subcommand \"show\""),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn init_ietf_rfc_writes_an_lml_profile_that_loads() {
+    let output = run(&["init", "ietf-rfc"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stderr(&output).is_empty(), "{}", stderr(&output));
+    let lml = stdout(&output);
+    assert!(lml.contains("LabelStyle"), "{lml}");
+    let profile = kaleidl::load_lml(&lml).expect("init ietf-rfc LML loads");
+    assert!(!profile.instances.is_empty());
+}
+
+#[test]
+fn init_every_convention_loads_as_a_profile_in_lml_and_yaml() {
+    for id in CONVENTION_IDS {
+        for format in ["lml", "yaml"] {
+            let output = run(&["init", id, "--format", format]);
+            assert!(
+                output.status.success(),
+                "{id} {format}: {}",
+                stderr(&output)
+            );
+            let text = stdout(&output);
+            assert!(!text.is_empty(), "{id} {format} wrote nothing");
+            let profile = if format == "yaml" {
+                kaleidl::load_yaml(&text).unwrap_or_else(|err| panic!("{id} yaml: {err}"))
+            } else {
+                kaleidl::load_lml(&text).unwrap_or_else(|err| panic!("{id} lml: {err}"))
+            };
+            assert!(!profile.instances.is_empty(), "{id} {format}");
+        }
+    }
+}
+
+#[test]
+fn init_out_writes_the_profile_source_to_a_file() {
+    let dir = scratch_dir("init");
+    let lml_path = dir.join("ietf-rfc.lml").to_string_lossy().into_owned();
+    let stdout_lml = stdout(&run(&["init", "ietf-rfc"]));
+
+    let output = run(&["init", "ietf-rfc", "--out", &lml_path]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).is_empty(), "{}", stdout(&output));
+    let written = std::fs::read_to_string(&lml_path).expect("init --out writes the file");
+    assert_eq!(written, stdout_lml);
+    kaleidl::load_lml(&written).expect("the written LML loads");
+    let output = run(&["validate", &lml_path]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        stdout(&output).starts_with(&format!("ok\t{lml_path}\t")),
+        "{}",
+        stdout(&output)
+    );
+
+    let yaml_path = dir.join("ietf-rfc.yaml").to_string_lossy().into_owned();
+    let output = run(&["init", "ietf-rfc", "--format", "yaml", "--out", &yaml_path]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let yaml = std::fs::read_to_string(&yaml_path).expect("init --out writes the YAML");
+    let stdout_yaml = stdout(&run(&["init", "ietf-rfc", "--format", "yaml"]));
+    assert_eq!(yaml, stdout_yaml);
+    kaleidl::load_profile(&yaml_path).expect("the written YAML loads through load_profile");
+}
+
+#[test]
+fn init_rejects_unknown_conventions_and_missing_arguments() {
+    let output = run(&["init", "nope"]);
+    assert_eq!(output.status.code(), Some(2));
+    let err = stderr(&output);
+    assert!(err.contains("unknown convention \"nope\""), "{err}");
+    for id in CONVENTION_IDS {
+        assert!(err.contains(id), "{err} does not name {id}");
+    }
+
+    let output = run(&["init"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("usage: kaleidl init"),
+        "{}",
+        stderr(&output)
+    );
+
+    let output = run(&["init", "ietf-rfc", "--format", "txt"]);
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("invalid argument: --format txt"),
+        "{}",
+        stderr(&output)
+    );
+}
