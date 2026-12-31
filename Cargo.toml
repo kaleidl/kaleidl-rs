@@ -9,9 +9,10 @@ homepage = "https://www.kaleidl.org"
 documentation = "https://docs.rs/kaleidl"
 keywords = ["mn-112", "ladl", "labeling", "document", "standards"]
 categories = ["text-processing"]
-# The WebAssembly bindings (wasm/) are a separate package, not published
+# The WebAssembly bindings (wasm/) and the C ABI crate (c-abi/) with
+# its language bindings (bindings/) are separate packages, not published
 # with the core crate.
-exclude = ["wasm"]
+exclude = ["wasm", "c-abi", "bindings"]
 [dependencies]
 precono = "0.1"
 rhoella = "0.3.63"
