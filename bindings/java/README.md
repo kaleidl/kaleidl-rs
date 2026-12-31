@@ -40,6 +40,8 @@ KALEIDL_C_LIB=/path/to/libkaleidl_c.so java --enable-native-access=ALL-UNNAMED \
 | `manifest(profile, document[, labelsJson])` | `manifest` | LML profile source, document JSON, optional label catalog JSON |
 | `verify(profile, document, expectedJson[, labelsJson])` | `verify` | LML profile source, document JSON, expected labels JSON object/string, optional label catalog JSON |
 | `lint(profile)` | `lint` | LML profile source |
+| `lintDocument(document)` | `lint_document` | document JSON (no profile) |
+| `labelReport(profile, document[, labelsJson])` | `label_report` | LML profile source, document JSON, optional label catalog JSON |
 | `validate(profile)` | `validate` | LML profile source |
 | `compile(profile)` | `compile` | LML profile source |
 | `toLml(profile)` | `to_lml` | LML profile source |

@@ -49,6 +49,8 @@ NativeLibrary.SetDllImportResolver(typeof(Kaleidl.Kaleidl).Assembly,
 | `Kaleidl.Manifest(profile, document, labelsJson = null)` | `manifest` | LML profile source, document JSON, optional label catalog JSON |
 | `Kaleidl.Verify(profile, document, expectedJson, labelsJson = null)` | `verify` | LML profile source, document JSON, expected labels JSON object/string, optional label catalog JSON |
 | `Kaleidl.Lint(profile)` | `lint` | LML profile source |
+| `Kaleidl.LintDocument(document)` | `lint_document` | document JSON (no profile) |
+| `Kaleidl.LabelReport(profile, document, labelsJson = null)` | `label_report` | LML profile source, document JSON, optional label catalog JSON |
 | `Kaleidl.Validate(profile)` | `validate` | LML profile source |
 | `Kaleidl.Compile(profile)` | `compile` | LML profile source |
 | `Kaleidl.ToLml(profile)` | `to_lml` | LML profile source |

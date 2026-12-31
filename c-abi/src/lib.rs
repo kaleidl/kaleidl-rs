@@ -27,13 +27,14 @@ use serde_json::{json, Map, Value};
 /// core at release time.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// The ops the dispatcher knows (`lint_document` and `label_report` join
-/// the list with kaleidl/kaleidl-rs#136).
+/// The ops the dispatcher knows.
 pub const OPS: &[&str] = &[
     "label",
     "manifest",
     "verify",
     "lint",
+    "lint_document",
+    "label_report",
     "validate",
     "compile",
     "to_lml",
@@ -477,6 +478,39 @@ fn op_lint(request: &Request) -> Result<Value, AbiError> {
     Ok(json!({ "findings": findings }))
 }
 
+/// The document lint (kaleidl/kaleidl-rs#136): the content tree alone,
+/// no profile — each finding is the core's `DocumentFinding::to_json()`
+/// shape, `{code, severity, element, message}` with `element` null when
+/// the finding names none.
+fn op_lint_document(request: &Request) -> Result<Value, AbiError> {
+    let tree = request.document()?;
+    let findings: Vec<Value> = kaleidl::lint_document(&tree)
+        .iter()
+        .map(|finding| finding.to_json())
+        .collect();
+    Ok(json!({ "findings": findings }))
+}
+
+/// Error-tolerant labeling (kaleidl/kaleidl-rs#136): the labels that
+/// succeeded, their anchors and the per-element failures, in document
+/// order. Profile, request and document-parse failures are error
+/// envelopes; failures inside the run itself (planning, per-element
+/// rendering) are entries in `errors`, each `{element, code, message}`
+/// (element null for a planning failure).
+fn op_label_report(request: &Request) -> Result<Value, AbiError> {
+    let profile = request.profile()?;
+    let tree = request.document()?;
+    let mut engine = Engine::new(profile, request.labels.clone()).map_err(AbiError::from)?;
+    let report = engine.label_report(&tree);
+    let labels = ordered_labels(&tree, &report.result);
+    let errors: Vec<Value> = report.errors.iter().map(|error| error.to_json()).collect();
+    Ok(json!({
+        "labels": Value::Object(manifest_map(&labels)),
+        "anchors": anchors_map(&labels, &report.result),
+        "errors": errors,
+    }))
+}
+
 fn op_validate(request: &Request) -> Result<Value, AbiError> {
     let profile = request.profile()?;
     Ok(json!({
@@ -515,13 +549,12 @@ fn dispatch_op(op: &str, request_json: &str) -> Result<Value, AbiError> {
         "manifest" => op_manifest(&request),
         "verify" => op_verify(&request),
         "lint" => op_lint(&request),
+        "lint_document" => op_lint_document(&request),
+        "label_report" => op_label_report(&request),
         "validate" => op_validate(&request),
         "compile" => op_compile(&request),
         "to_lml" => op_to_lml(&request),
         "sequences" => op_sequences(),
-        // `lint_document` and `label_report` are not yet dispatched over
-        // the C ABI; the anchor surface (kaleidl/kaleidl-rs#136) is
-        // wired into `label` and the manifest records.
         _ => unreachable!("every op in OPS is dispatched above"),
     }
 }

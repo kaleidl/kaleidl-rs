@@ -34,6 +34,8 @@ directive at `c-abi/target/release/libkaleidl_c.a` (or link the cdylib with
 | `Manifest(profile, document, labelsJSON)` | `manifest` | LML profile source, document JSON, optional label catalog JSON |
 | `Verify(profile, document, expectedJSON, labelsJSON)` | `verify` | LML profile source, document JSON, expected labels JSON object, optional label catalog JSON |
 | `Lint(profile)` | `lint` | LML profile source |
+| `LintDocument(document)` | `lint_document` | document JSON (no profile) |
+| `LabelReport(profile, document, labelsJSON)` | `label_report` | LML profile source, document JSON, optional label catalog JSON |
 | `Validate(profile)` | `validate` | LML profile source |
 | `Compile(profile)` | `compile` | LML profile source |
 | `ToLML(profile)` | `to_lml` | LML profile source |

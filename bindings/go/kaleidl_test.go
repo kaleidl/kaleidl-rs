@@ -75,3 +75,22 @@ func TestVerifyAndErrorEnvelope(t *testing.T) {
 		t.Errorf("unknown op response: %s", errorResponse)
 	}
 }
+
+func TestDocumentReportOps(t *testing.T) {
+	lint := LintDocument(smokeDocument)
+	if !strings.Contains(lint, `"ok":true`) || !strings.Contains(lint, `"findings":[]`) {
+		t.Errorf("lint_document response: %s", lint)
+	}
+
+	report := LabelReport(smokeProfile, smokeDocument, "")
+	for _, want := range []string{
+		`"ok":true`,
+		`"assignment":"Clause 1"`,
+		`"anchors":{}`,
+		`"errors":[]`,
+	} {
+		if !strings.Contains(report, want) {
+			t.Errorf("label_report response missing %s: %s", want, report)
+		}
+	}
+}

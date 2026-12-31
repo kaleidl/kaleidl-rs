@@ -74,6 +74,19 @@ func Lint(profile string) string {
 	return Call("lint", requestJSON(profile, "", "", ""))
 }
 
+// LintDocument returns the document lint findings of a content tree (no
+// profile needed).
+func LintDocument(document string) string {
+	return Call("lint_document", documentRequest(document))
+}
+
+// LabelReport runs error-tolerant labeling of an LML profile's document
+// JSON with an optional host label catalog JSON ("" for none): the labels
+// that succeeded, their anchors and the per-element errors.
+func LabelReport(profile, document, labelsJSON string) string {
+	return Call("label_report", requestJSON(profile, document, labelsJSON, ""))
+}
+
 // Validate validates an LML profile; a load failure is an error envelope.
 func Validate(profile string) string {
 	return Call("validate", requestJSON(profile, "", "", ""))
@@ -92,6 +105,14 @@ func ToLML(profile string) string {
 // Sequences lists the built-in sequence instance names.
 func Sequences() string {
 	return Call("sequences", "{}")
+}
+
+func documentRequest(document string) string {
+	var builder strings.Builder
+	builder.WriteString("{\"document\":")
+	builder.WriteString(rawOrString(document))
+	builder.WriteString("}")
+	return builder.String()
 }
 
 func requestJSON(profile, document, labelsJSON, expectedJSON string) string {

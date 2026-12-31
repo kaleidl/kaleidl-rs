@@ -101,6 +101,25 @@ namespace Kaleidl
             return Call("lint", Request(profile, null, null, null));
         }
 
+        /// <summary>The document lint findings of a content tree (no profile needed).</summary>
+        public static string? LintDocument(string document)
+        {
+            if (document == null)
+            {
+                throw new ArgumentNullException(nameof(document));
+            }
+            return Call("lint_document", "{\"document\":" + RawOrString(document) + "}");
+        }
+
+        /// <summary>
+        /// Error-tolerant labeling of an LML profile's document: the labels
+        /// that succeeded, their anchors and the per-element errors.
+        /// </summary>
+        public static string? LabelReport(string profile, string document, string? labelsJson = null)
+        {
+            return Call("label_report", Request(profile, document, labelsJson, null));
+        }
+
         /// <summary>Validates an LML profile; a load failure is an error envelope.</summary>
         public static string? Validate(string profile)
         {
