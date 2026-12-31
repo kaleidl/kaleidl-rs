@@ -102,3 +102,80 @@ jobs:
         with:
           name: kaleidl-wasm-pkg
           path: wasm/pkg/
+
+  # The C ABI crate (c-abi/, kaleidl/kaleidl-rs#138): fmt, clippy, the
+  # op/envelope Rust tests, and the C smoke test compiled with cc
+  # against the staticlib.
+  c-abi:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: c-abi -> c-abi/target
+      - run: cargo fmt --manifest-path c-abi/Cargo.toml --check
+      - run: cargo clippy --manifest-path c-abi/Cargo.toml --all-targets -- -D warnings
+      - run: cargo test --manifest-path c-abi/Cargo.toml
+      - run: cargo build --manifest-path c-abi/Cargo.toml --release
+      - name: Compile and run the C smoke test
+        run: |
+          cc -Wall -Wextra -I c-abi/include c-abi/tests/smoke.c \
+            c-abi/target/release/libkaleidl_c.a -lpthread -ldl -lm -o /tmp/kaleidl-smoke
+          /tmp/kaleidl-smoke
+
+  # The Java FFM binding (bindings/java/, kaleidl/kaleidl-rs#138): built
+  # against the c-abi cdylib with the Foreign Function & Memory API
+  # (JDK 22).
+  java:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: c-abi -> c-abi/target
+      - run: cargo build --manifest-path c-abi/Cargo.toml
+      - name: Compile and run the Java smoke test
+        env:
+          KALEIDL_C_LIB: ${{ github.workspace }}/c-abi/target/debug/libkaleidl_c.so
+        run: |
+          mkdir -p /tmp/kaleidl-java
+          javac --release 22 -d /tmp/kaleidl-java \
+            bindings/java/src/org/kaleidl/Kaleidl.java \
+            bindings/java/test/KaleidlTest.java
+          java --enable-native-access=ALL-UNNAMED -cp /tmp/kaleidl-java KaleidlTest
+
+  # The Go cgo binding (bindings/go/, kaleidl/kaleidl-rs#138): links the
+  # c-abi staticlib.
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: c-abi -> c-abi/target
+      - run: cargo build --manifest-path c-abi/Cargo.toml
+      - run: go test ./...
+        working-directory: bindings/go
+
+  # The unified CLI builds for WASI (kaleidl/kaleidl-rs#138).
+  wasi:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip1
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --target wasm32-wasip1 --bin kaleidl

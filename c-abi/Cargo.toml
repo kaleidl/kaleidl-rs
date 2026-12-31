@@ -1,0 +1,17 @@
+[package]
+name = "kaleidl-c"
+version = "0.1.28"
+edition = "2021"
+license = "MIT"
+description = "C ABI for the kaleidl (MN 112) labeling engine"
+repository = "https://github.com/kaleidl/kaleidl-rs"
+homepage = "https://www.kaleidl.org"
+publish = false
+
+[lib]
+name = "kaleidl_c"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+kaleidl = { path = ".." }
+serde_json = { version = "1", features = ["preserve_order"] }

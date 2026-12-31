@@ -5,6 +5,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- C ABI and language bindings (kaleidl/kaleidl-rs#138): the standalone
+  `kaleidl-c` crate under `c-abi/` exposes `kaleidl_version`,
+  `kaleidl_call` (one dispatcher over the `label`, `manifest`, `verify`,
+  `lint`, `validate`, `compile`, `to_lml` and `sequences` ops, with a
+  `{"ok":true,"result":...}` / `{"ok":false,"error":...}` JSON envelope
+  and the core's `KALEIDL_*` diagnostics codes) and `kaleidl_free`, with
+  `include/kaleidl.h`, a C smoke test, and the `bindings/` Java FFM, Go
+  cgo and .NET P/Invoke bindings. The core adds
+  `builtin_sequence_names()` for the `sequences` op, and CI gains the
+  `c-abi`, Java, Go and `wasm32-wasip1` CLI jobs.
+
 ## [0.1.28] - 2026-12-30
 
 ### Added

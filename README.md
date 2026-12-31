@@ -152,6 +152,19 @@ or the YAML realization. Build with
 `cargo test --manifest-path wasm/Cargo.toml` runs the JSON helpers
 natively against the golden vectors.
 
+## C ABI and bindings
+
+`c-abi/` is the `kaleidl-c` crate: a stable C ABI over the core — three
+entry points (`kaleidl_version`, `kaleidl_call`, `kaleidl_free`), a JSON
+response envelope, and the `label`, `manifest`, `verify`, `lint`,
+`validate`, `compile`, `to_lml` and `sequences` ops — so non-Rust
+ecosystems can drive the same engine (kaleidl/kaleidl-rs#138). See
+[`c-abi/README.md`](c-abi/README.md) for the header
+(`c-abi/include/kaleidl.h`), the ops and their exact shapes, and the C
+smoke test; [`bindings/`](bindings/README.md) carries the Java FFM, Go
+cgo and .NET P/Invoke bindings. The unified `kaleidl` CLI also builds
+for WASI (`cargo build --target wasm32-wasip1 --bin kaleidl`).
+
 ## Links
 
 - [Playground](https://www.kaleidl.org/playground) — try a profile in the browser

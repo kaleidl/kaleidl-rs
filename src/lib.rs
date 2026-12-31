@@ -1726,6 +1726,13 @@ pub fn builtin_sequence(name: &str) -> Option<Instance> {
     })
 }
 
+/// The built-in default sequence registry's instance names, in the
+/// declaration order of builtins.json (MN 112's default sequences) —
+/// the sequence list the engine exposes (kaleidl/kaleidl-rs#138).
+pub fn builtin_sequence_names() -> Vec<String> {
+    builtins().sequences.keys().cloned().collect()
+}
+
 /// The base-sequence reference resolver passed to [`sequence_value`]:
 /// an instance name mapped to its sequence model.
 pub type SequenceLookup<'a> = &'a dyn Fn(&str) -> Option<Instance>;
