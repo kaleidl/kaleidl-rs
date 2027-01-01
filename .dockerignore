@@ -1,0 +1,16 @@
+# The image build only copies Cargo.toml and src/ (kaleidl/kaleidl-rs#169);
+# keep the rest of the repository out of the build context.
+.git
+.github
+.gitignore
+**/target
+Cargo.lock
+vectors
+tests
+examples
+fuzz
+wasm
+c-abi
+bindings
+docs
+*.md
