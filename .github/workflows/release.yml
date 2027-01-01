@@ -51,7 +51,12 @@ jobs:
       - name: Package the crate
         run: cargo package --locked
       - name: Generate the CycloneDX SBOM
-        run: cargo cyclonedx --format json --spec-version 1.5
+        # Write the SBOM outside the checkout: `cargo publish` refuses a
+        # dirty working tree, and an untracked SBOM in the repository root
+        # counts as dirty.
+        run: |
+          cargo cyclonedx --format json --spec-version 1.5
+          mv kaleidl.cdx.json "$RUNNER_TEMP/kaleidl.cdx.json"
       - name: Attest the crate build provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
@@ -60,7 +65,7 @@ jobs:
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-path: target/package/kaleidl-*.crate
-          sbom-path: kaleidl.cdx.json
+          sbom-path: ${{ runner.temp }}/kaleidl.cdx.json
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1
         id: auth
       - run: cargo publish --locked
