@@ -28,6 +28,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # Pushing the release tag is a ref write; the `workflows` scope keeps
+      # the push allowed when the tagged tree touches `.github/workflows/*`.
+      workflows: write
       id-token: write
       attestations: write
       artifact-metadata: write

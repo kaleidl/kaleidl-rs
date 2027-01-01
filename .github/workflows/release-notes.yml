@@ -35,6 +35,11 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # GitHub App tokens (GITHUB_TOKEN) refuse to push a tag whose commit
+      # changes `.github/workflows/*` relative to the existing refs, which
+      # is exactly what a backfill tag on an older commit does (e.g.
+      # v0.1.34). The `workflows` scope allows the ref push.
+      workflows: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
