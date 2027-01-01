@@ -23,7 +23,7 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # Registry versions are forever: refuse a dispatch whose number is
       # already on crates.io (kaleidl/kaleidl-testsuite#94).
       - name: The version is unclaimed on crates.io
@@ -34,7 +34,7 @@ jobs:
             https://raw.githubusercontent.com/kaleidl/kaleidl-testsuite/main/tools/check_version_available.sh \
             -o /tmp/check_version_available.sh
           bash /tmp/check_version_available.sh "$version" crates.io
-      - uses: rust-lang/crates-io-auth-action@v1
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1
         id: auth
       - run: cargo publish
         env:

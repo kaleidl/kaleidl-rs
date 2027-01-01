@@ -12,7 +12,7 @@
 # and set RHOELLA_CLDR_DATA when a profile uses CLDR plural-category
 # selectors.
 
-FROM rust:1-bookworm AS build
+FROM rust:1-bookworm@sha256:2c873f08f668851095c2df73442a1a3097ba696d5a3ad46b05b52b69cf6b2e19 AS build
 
 WORKDIR /build
 
@@ -23,7 +23,7 @@ ENV CARGO_PROFILE_RELEASE_STRIP=symbols
 
 RUN cargo build --release --bin kaleidl
 
-FROM debian:bookworm-slim AS runtime
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS runtime
 
 ARG VERSION=0.0.0
 
