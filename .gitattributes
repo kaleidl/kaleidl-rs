@@ -1,0 +1,5 @@
+# Check out text files with LF line endings on every platform: the
+# sealed LML grammar artifact (`src/lml-artifact.json`) and the vendored
+# vectors are checksummed over their exact bytes, and Windows runners
+# default to core.autocrlf=true (kaleidl/kaleidl-rs#183).
+* text=auto eol=lf
