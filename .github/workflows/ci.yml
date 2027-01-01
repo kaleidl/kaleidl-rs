@@ -35,6 +35,13 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
+      # Windows runners default core.autocrlf=true; the sealed LML artifact
+      # and the vendored vectors are byte-exact, and the vectors are
+      # byte-compared with the testsuite checkout (which carries no
+      # .gitattributes of its own). Check out LF on every platform.
+      - name: Check out with LF line endings
+        shell: bash
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Check out the rhoella-cldr data package (the CLDR plural tables)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
