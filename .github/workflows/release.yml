@@ -7,6 +7,11 @@ name: release
 # its trusted publisher. Note crates.io requires the first publish of
 # the crate to use a regular API token; TP applies from the second
 # version on. Versions are bumped by maintainers before dispatching.
+#
+# After the publish the workflow records the annotated `v<version>` and
+# `bindings/go/v<version>` tags, creates the GitHub Release with the
+# CHANGELOG section for the version, and calls binaries.yml to attach
+# the prebuilt CLI, WASI and C ABI assets (kaleidl/kaleidl-rs#181).
 
 on:
   workflow_dispatch:
@@ -22,18 +27,22 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
       id-token: write
       attestations: write
       artifact-metadata: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # Registry versions are forever: refuse a dispatch whose number is
       # already on crates.io (kaleidl/kaleidl-testsuite#94).
       - name: The version is unclaimed on crates.io
+        id: version
         run: |
           set -euo pipefail
           version=$(awk '/^version = /{gsub(/version = "/, ""); gsub(/"/, ""); print; exit}' Cargo.toml)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           curl -fsSL --retry 5 --retry-all-errors \
             https://raw.githubusercontent.com/kaleidl/kaleidl-testsuite/main/tools/check_version_available.sh \
             -o /tmp/check_version_available.sh
@@ -71,3 +80,56 @@ jobs:
       - run: cargo publish --locked
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+      # Annotated tags and the GitHub Release, with the CHANGELOG section
+      # for the version (kaleidl/kaleidl-rs#181). The nested Go module
+      # tag makes `go get github.com/kaleidl/kaleidl-rs/bindings/go`
+      # resolve the release.
+      #
+      # Events created with GITHUB_TOKEN do not trigger other workflows
+      # (GitHub's event-chaining rule): this release does NOT run the
+      # release-triggered docker.yml or sbom.yml. Dispatch those by hand
+      # after a release (see CONTRIBUTING.md); the binaries job below is
+      # called directly, so the release assets still publish.
+      - name: Create the annotated tags and the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          go_tag="bindings/go/$tag"
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              tag -a "$tag" -m "kaleidl $VERSION"
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              tag -a "$go_tag" -m "bindings/go $VERSION"
+          git push origin "refs/tags/$tag" "refs/tags/$go_tag"
+          notes="$RUNNER_TEMP/release-notes.md"
+          awk -v version="$VERSION" '
+            /^## \[/ {
+              if (capturing) exit
+              if (index($0, "## [" version "]") == 1) { capturing = 1; next }
+            }
+            capturing { print }
+          ' CHANGELOG.md > "$notes"
+          if ! [ -s "$notes" ]; then
+            echo "no CHANGELOG.md section for $VERSION" >&2
+            exit 1
+          fi
+          gh release create "$tag" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "kaleidl $VERSION" \
+            --notes-file "$notes" \
+            --verify-tag
+
+  # Prebuilt CLI, WASI and C ABI release assets (kaleidl/kaleidl-rs#181);
+  # the reusable workflow attaches them to the release the publish job
+  # just created.
+  binaries:
+    needs: publish
+    permissions:
+      contents: write
+    uses: ./.github/workflows/binaries.yml
+    with:
+      tag: v${{ needs.publish.outputs.version }}

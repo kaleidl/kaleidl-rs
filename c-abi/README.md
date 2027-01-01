@@ -8,7 +8,11 @@ engine as the native runtimes.
 The crate is standalone (`c-abi/Cargo.toml`, package `kaleidl-c`,
 `crate-type = ["cdylib", "staticlib", "rlib"]`) and depends on the
 `kaleidl` core crate plus `serde_json` only. Its version moves in
-lockstep with the core at release time.
+lockstep with the core at release time (the core's
+`tests/version_lockstep.rs` fails if the manifests drift). Prebuilt
+libraries and the header for each release platform are attached to the
+GitHub Releases; Rust drops the cdylib crate type on musl targets, so
+the musl archives carry the staticlib only.
 
 ## Build
 

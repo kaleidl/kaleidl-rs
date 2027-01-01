@@ -164,36 +164,33 @@ pub fn lint(profile: &Profile) -> Vec<Finding> {
         .collect();
     for instance in profile.instances.iter() {
         match instance.instance_type.as_str() {
-            "LabelContext" => {
+            "LabelContext"
                 if !labeled_contexts
                     .iter()
-                    .any(|context| context == &instance.name)
-                {
-                    findings.push(finding(
-                        "context_without_labeller",
-                        "warning",
-                        Some(&instance.name),
-                        format!(
-                            "label context {:?} has no labeller bound to it — an element \
-                             declaring it takes the nearest ancestor's label",
-                            instance.name
-                        ),
-                    ));
-                }
+                    .any(|context| context == &instance.name) =>
+            {
+                findings.push(finding(
+                    "context_without_labeller",
+                    "warning",
+                    Some(&instance.name),
+                    format!(
+                        "label context {:?} has no labeller bound to it — an element \
+                         declaring it takes the nearest ancestor's label",
+                        instance.name
+                    ),
+                ));
             }
-            "Labeller" => {
-                if instance.refs("template").is_empty() {
-                    findings.push(finding(
-                        "labeller_without_template",
-                        "error",
-                        Some(&instance.name),
-                        format!(
-                            "labeller {:?} has no label template — labeling an element \
-                             it labels fails",
-                            instance.name
-                        ),
-                    ));
-                }
+            "Labeller" if instance.refs("template").is_empty() => {
+                findings.push(finding(
+                    "labeller_without_template",
+                    "error",
+                    Some(&instance.name),
+                    format!(
+                        "labeller {:?} has no label template — labeling an element \
+                         it labels fails",
+                        instance.name
+                    ),
+                ));
             }
             "NumericSequence" | "CharacterSequence"
                 if builtin_sequence(&instance.name).is_some() =>

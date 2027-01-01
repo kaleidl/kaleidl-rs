@@ -36,26 +36,57 @@ git clone --depth 1 https://github.com/rhoella/rhoella-cldr.git
 export RHOELLA_CLDR_DATA="$PWD/rhoella-cldr/data"
 ```
 
+### Prebuilt CLI binaries
+
+`cargo install kaleidl` installs only the `kaleidl` CLI: the developer
+and vector-generation binaries (`gen_vectors`, `check_realization`,
+`coverage`, `manifest`, `relabel`, `lint`, `bench`) are behind the
+`tools` feature (`cargo install kaleidl --features tools`, or
+`cargo build --bins --features tools` from a checkout).
+
+Every release also publishes prebuilt archives on the
+[GitHub Releases](https://github.com/kaleidl/kaleidl-rs/releases) page:
+
+- the `kaleidl` CLI for `x86_64-unknown-linux-gnu`,
+  `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-gnu`,
+  `aarch64-unknown-linux-musl`, `x86_64-apple-darwin`,
+  `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`
+  (`kaleidl-v<version>-<target>.tar.gz`, `.zip` on Windows);
+- the WASI CLI (`kaleidl.wasm`, `wasm32-wasip1`);
+- the C ABI libraries and header (`kaleidl-c-v<version>-<target>.tar.gz`,
+  `.zip` on Windows): `libkaleidl_c.so`/`.dylib` + `libkaleidl_c.a` on
+  Linux/macOS (musl targets carry the staticlib only, as Rust does not
+  build cdylibs for musl) and `kaleidl_c.dll` + `kaleidl_c.lib` on
+  Windows.
+
+```sh
+cargo binstall kaleidl    # prebuilt binary from the release assets
+cargo install kaleidl     # or build from the crates.io source
+```
+
+The CLI archive names match `[package.metadata.binstall]` in
+`Cargo.toml`, so cargo-binstall resolves them.
+
 ### Container image
 
 The `kaleidl` CLI is also published as a multi-arch container image
 (`linux/amd64`, `linux/arm64`) on GitHub Container Registry:
 
 ```sh
-docker run --rm -v "$PWD:/work" ghcr.io/kaleidl/kaleidl:0.1.32 \
+docker run --rm -v "$PWD:/work" ghcr.io/kaleidl/kaleidl:0.1.34 \
   label --format json profile.lml document.json
 ```
 
 Images are tagged with the crate version, `latest` and `sha-<commit>`,
 and carry SLSA provenance and an SPDX SBOM attestation
-(`docker buildx imagetools inspect ghcr.io/kaleidl/kaleidl:0.1.32`).
+(`docker buildx imagetools inspect ghcr.io/kaleidl/kaleidl:0.1.34`).
 The convention and flavor catalogues are embedded in the binary; when a
 profile uses CLDR plural-category selectors, mount the `rhoella-cldr`
 data and point `RHOELLA_CLDR_DATA` at it:
 
 ```sh
 docker run --rm -v "$PWD:/work" -v /path/to/rhoella-cldr/data:/cldr:ro \
-  -e RHOELLA_CLDR_DATA=/cldr ghcr.io/kaleidl/kaleidl:0.1.32 \
+  -e RHOELLA_CLDR_DATA=/cldr ghcr.io/kaleidl/kaleidl:0.1.34 \
   label --format json profile.lml document.json
 ```
 
@@ -372,12 +403,24 @@ ecosystems can drive the same engine (kaleidl/kaleidl-rs#138). See
 [`c-abi/README.md`](c-abi/README.md) for the header
 (`c-abi/include/kaleidl.h`), the ops and their exact shapes, and the C
 smoke test; [`bindings/`](bindings/README.md) carries the Java FFM, Go
-cgo and .NET P/Invoke bindings. The unified `kaleidl` CLI also builds
-for WASI (`cargo build --target wasm32-wasip1 --bin kaleidl`).
+cgo and .NET P/Invoke bindings. Prebuilt C ABI libraries and the header
+for each release platform are attached to the GitHub Releases. The
+unified `kaleidl` CLI also builds for WASI
+(`cargo build --target wasm32-wasip1 --bin kaleidl`) and the WASI
+artifact is attached to each release.
 
 ## Verifying releases
 
-Every release is published through Trusted Publishing and is attested:
+Every release is tagged `v<version>` (annotated) on the release commit,
+with a nested `bindings/go/v<version>` tag for the Go module, and has a
+GitHub Release carrying the CHANGELOG section and the prebuilt CLI,
+WASI and C ABI assets:
+
+```sh
+gh release download v<version> --repo kaleidl/kaleidl-rs
+```
+
+The crate is published through Trusted Publishing and is attested:
 
 - **GitHub artifact attestations**: the `.crate` tarball and a CycloneDX SBOM
   carry build-provenance and SBOM attestations signed by GitHub Actions:

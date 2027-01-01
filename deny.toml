@@ -9,12 +9,10 @@
 unmaintained = "all"
 unsound = "all"
 yanked = "deny"
-ignore = [
-    # unsafe-libyaml is unmaintained (its repository was archived);
-    # it is reached through serde_yaml_ng 0.10, which has no release
-    # without it.
-    { id = "RUSTSEC-2024-0449", reason = "unsafe-libyaml reached via serde_yaml_ng 0.10; no fixed release exists" },
-]
+# No advisory ignores: the YAML backend is yaml_serde (safe libyaml-rs),
+# replacing serde_yaml_ng / unsafe-libyaml (RUSTSEC-2024-0449,
+# kaleidl/kaleidl-rs#179).
+ignore = []
 
 [licenses]
 # Permissive licences only; copyleft identifiers are deliberately

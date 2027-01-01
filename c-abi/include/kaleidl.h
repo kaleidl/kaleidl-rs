@@ -26,7 +26,8 @@
 extern "C" {
 #endif
 
-/* The ABI version, e.g. "0.1.28". Static storage: do not free. */
+/* The ABI version (the crate version in c-abi/Cargo.toml). Static storage:
+ * do not free. */
 const char *kaleidl_version(void);
 
 /*

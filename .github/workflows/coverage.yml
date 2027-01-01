@@ -35,7 +35,7 @@ jobs:
         with:
           tool: cargo-llvm-cov
       - name: Run the test suite under llvm-cov and publish the summary
-        run: cargo llvm-cov --summary-only | tee -a "$GITHUB_STEP_SUMMARY"
+        run: cargo llvm-cov --all-features --summary-only | tee -a "$GITHUB_STEP_SUMMARY"
         env:
           RHOELLA_CLDR_DATA: ${{ github.workspace }}/rhoella-cldr/data
       - name: Write the LCOV report from the same run
