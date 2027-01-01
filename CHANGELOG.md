@@ -3,6 +3,28 @@
 All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.34] - 2027-01-01
+
+### Added
+
+- Signed release attestations (kaleidl/kaleidl-rs#175): the release
+  workflow packages the crate (`cargo package --locked` after
+  `cargo generate-lockfile`), generates its CycloneDX SBOM with
+  cargo-cyclonedx and records GitHub artifact attestations for
+  `target/package/kaleidl-*.crate` — SLSA build provenance and the SBOM
+  predicate (`actions/attest`) — before `cargo publish --locked`.
+  crates.io records only Trusted Publishing metadata, so these are the
+  crate's signed provenance; `README.md` documents the
+  `gh attestation verify` commands.
+
+### Changed
+
+- Dependency floors refreshed to the current published versions
+  (kaleidl/kaleidl-rs#175): `rhoella` 0.3.81 (was 0.3.63), `parsanol`
+  1.8.44 (was 1.8.20).
+- `ci.yml` `TESTSUITE_REF` stays `v0.1.16`; the conformance core is this
+  release's commit, pinned by the runtime ports.
+
 ## [0.1.33] - 2027-01-01
 
 ### Added
