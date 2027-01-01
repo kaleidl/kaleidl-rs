@@ -117,7 +117,18 @@ jobs:
             $files += "c-abi/target/$target/release/kaleidl_c.dll.lib"
           }
           Compress-Archive -Path $files -DestinationPath "dist/kaleidl-c-v$version-$target.zip"
+      - name: Attach the release assets (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          # PowerShell does not expand `dist/*` and reads env vars via $env:.
+          $files = Get-ChildItem dist | ForEach-Object { $_.FullName }
+          gh release upload "$env:TAG" @files --repo "$env:GITHUB_REPOSITORY" --clobber
       - name: Attach the release assets
+        if: runner.os != 'Windows'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
