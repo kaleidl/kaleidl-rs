@@ -73,20 +73,20 @@ The `kaleidl` CLI is also published as a multi-arch container image
 (`linux/amd64`, `linux/arm64`) on GitHub Container Registry:
 
 ```sh
-docker run --rm -v "$PWD:/work" ghcr.io/kaleidl/kaleidl:0.1.34 \
+docker run --rm -v "$PWD:/work" ghcr.io/kaleidl/kaleidl:0.1.35 \
   label --format json profile.lml document.json
 ```
 
 Images are tagged with the crate version, `latest` and `sha-<commit>`,
 and carry SLSA provenance and an SPDX SBOM attestation
-(`docker buildx imagetools inspect ghcr.io/kaleidl/kaleidl:0.1.34`).
+(`docker buildx imagetools inspect ghcr.io/kaleidl/kaleidl:0.1.35`).
 The convention and flavor catalogues are embedded in the binary; when a
 profile uses CLDR plural-category selectors, mount the `rhoella-cldr`
 data and point `RHOELLA_CLDR_DATA` at it:
 
 ```sh
 docker run --rm -v "$PWD:/work" -v /path/to/rhoella-cldr/data:/cldr:ro \
-  -e RHOELLA_CLDR_DATA=/cldr ghcr.io/kaleidl/kaleidl:0.1.34 \
+  -e RHOELLA_CLDR_DATA=/cldr ghcr.io/kaleidl/kaleidl:0.1.35 \
   label --format json profile.lml document.json
 ```
 

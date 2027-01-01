@@ -3,6 +3,44 @@
 All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.35] - 2027-01-02
+
+### Added
+
+- Release assets (kaleidl/kaleidl-rs#181): the release workflow creates the
+  annotated `v<version>` and `bindings/go/v<version>` tags and a GitHub
+  Release carrying the CHANGELOG section; `binaries.yml` builds and attaches
+  the `kaleidl` CLI for Linux x86_64/aarch64 (gnu + musl), macOS
+  x86_64/aarch64, Windows x86_64 and `wasm32-wasip1`, plus the C ABI shared
+  and static libraries and header; `release-notes.yml` backfills a release
+  (tags, notes and assets) for an existing version without firing
+  release-triggered workflows; `[package.metadata.binstall]` metadata for
+  cargo-binstall.
+- Version lockstep gate (kaleidl/kaleidl-rs#180): `c-abi/Cargo.toml` moves
+  to 0.1.35 (was 0.1.28) so `kaleidl_version()` reports the release version,
+  and `tests/version_lockstep.rs` asserts the core, wasm and c-abi crate
+  versions stay equal.
+- Engineering gates (kaleidl/kaleidl-rs#183): `rust-version = "1.86"`
+  (MSRV, with an `msrv` CI job), core tests on macOS and Windows, a
+  `cargo-semver-checks` workflow, `#![forbid(unsafe_code)]` in the core and
+  wasm crates, `[package.metadata.docs.rs]` metadata, and LF line-ending
+  enforcement (`.gitattributes`) so a CRLF checkout cannot break the sealed
+  LML artifact.
+
+### Changed
+
+- YAML backend (kaleidl/kaleidl-rs#179): the YAML loader migrates from
+  `serde_yaml_ng`/`unsafe-libyaml` (RUSTSEC-2024-0449, unmaintained) to
+  `yaml_serde` 0.10 over the safe `libyaml-rs`; the loader's validation,
+  error shape and every vector are unchanged, and the advisory ignore is
+  removed from `deny.toml`.
+- `cargo install kaleidl` installs only the `kaleidl` binary
+  (kaleidl/kaleidl-rs#182): `autobins = false` with explicit `[[bin]]`
+  entries, the seven dev/test bins behind the optional `tools` feature
+  (`required-features = ["tools"]`).
+- Container image examples in `README.md` refreshed to 0.1.35; the release
+  checklists in `CONTRIBUTING.md` cover the wasm and c-abi crate versions.
+
 ## [0.1.34] - 2027-01-01
 
 ### Added
