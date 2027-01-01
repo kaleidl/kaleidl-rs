@@ -3,6 +3,23 @@
 All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.33] - 2027-01-01
+
+### Added
+
+- Container image (kaleidl/kaleidl-rs#169): a root `Dockerfile` builds
+  the `kaleidl` CLI on a Debian slim runtime (non-root user, OCI labels,
+  `ENTRYPOINT ["kaleidl"]`), and the `docker` workflow builds the
+  multi-arch image (`linux/amd64`, `linux/arm64`) and pushes
+  `ghcr.io/kaleidl/kaleidl` with buildx SLSA provenance and SPDX SBOM
+  attestations (`provenance: mode=max`, `sbom: true`).
+
+### Changed
+
+- Vectors at kaleidl-testsuite v0.1.16; CI pins `TESTSUITE_REF` v0.1.16
+  (the vector content is unchanged; the snapshot adds the SMART
+  Information Model 2.1 crosswalk documentation).
+
 ## [0.1.32] - 2027-01-01
 
 ### Added
