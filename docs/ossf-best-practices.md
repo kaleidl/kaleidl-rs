@@ -54,7 +54,7 @@ file is the working evidence base for that registration, not a badge.
 | `sites_https` | Met | Project sites use HTTPS: <https://github.com/kaleidl/kaleidl-rs>, <https://www.kaleidl.org>, <https://crates.io/crates/kaleidl>, <https://docs.rs/kaleidl>. |
 | `discussion` | Met | GitHub Issues with templates ([.github/ISSUE_TEMPLATE](../.github/ISSUE_TEMPLATE)), GitHub Discussions ([CONTRIBUTING.md](../CONTRIBUTING.md#issues-and-discussions)), and pull requests — all searchable, URL-addressable, and usable without client-side proprietary software. |
 | `english` | Met | All documentation, issues and pull requests are in English. |
-| `maintained` | Met | Actively maintained: [CHANGELOG.md](../CHANGELOG.md) records the 0.1.x releases (latest 0.1.33, 2027-01-01); CI, cargo-deny, fuzzing, SBOM and Scorecard workflows run; Dependabot is configured in [.github/dependabot.yml](../.github/dependabot.yml). |
+| `maintained` | Met | Actively maintained: [CHANGELOG.md](../CHANGELOG.md) records the 0.1.x releases (latest 0.1.34, 2027-01-01); CI, cargo-deny, fuzzing, SBOM and Scorecard workflows run; Dependabot is configured in [.github/dependabot.yml](../.github/dependabot.yml). |
 
 ## Change Control
 
@@ -71,7 +71,7 @@ file is the working evidence base for that registration, not a badge.
 
 | Criterion | Status | Evidence |
 | --- | --- | --- |
-| `version_unique` | Met | One version per release in [Cargo.toml](../Cargo.toml) (currently 0.1.33) and [CHANGELOG.md](../CHANGELOG.md); crates.io versions are immutable and the [release workflow](../.github/workflows/release.yml) refuses a version already on crates.io. |
+| `version_unique` | Met | One version per release in [Cargo.toml](../Cargo.toml) (currently 0.1.34) and [CHANGELOG.md](../CHANGELOG.md); crates.io versions are immutable and the [release workflow](../.github/workflows/release.yml) refuses a version already on crates.io. |
 | `version_semver` | Met | Semantic Versioning (`0.1.x`) across the fleet; the shared fleet version is mirrored in [CITATION.cff](../CITATION.cff). |
 | `version_tags` | Owner | Releases are published to crates.io via the `release` workflow (`workflow_dispatch`) without creating git tags; no `v*` tags exist on the remote yet. `.github/workflows/sbom.yml` already triggers on `push: tags: ["v*"]`, so adopting tags is a maintainer decision (see [Owner follow-ups](#owner-follow-ups)). |
 
