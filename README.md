@@ -36,6 +36,29 @@ git clone --depth 1 https://github.com/rhoella/rhoella-cldr.git
 export RHOELLA_CLDR_DATA="$PWD/rhoella-cldr/data"
 ```
 
+### Container image
+
+The `kaleidl` CLI is also published as a multi-arch container image
+(`linux/amd64`, `linux/arm64`) on GitHub Container Registry:
+
+```sh
+docker run --rm -v "$PWD:/work" ghcr.io/kaleidl/kaleidl:0.1.32 \
+  label --format json profile.lml document.json
+```
+
+Images are tagged with the crate version, `latest` and `sha-<commit>`,
+and carry SLSA provenance and an SPDX SBOM attestation
+(`docker buildx imagetools inspect ghcr.io/kaleidl/kaleidl:0.1.32`).
+The convention and flavor catalogues are embedded in the binary; when a
+profile uses CLDR plural-category selectors, mount the `rhoella-cldr`
+data and point `RHOELLA_CLDR_DATA` at it:
+
+```sh
+docker run --rm -v "$PWD:/work" -v /path/to/rhoella-cldr/data:/cldr:ro \
+  -e RHOELLA_CLDR_DATA=/cldr ghcr.io/kaleidl/kaleidl:0.1.32 \
+  label --format json profile.lml document.json
+```
+
 ## Usage
 
 ```rust

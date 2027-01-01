@@ -169,8 +169,8 @@ badge's N/A justification.
 
 | Criterion | Status | Evidence |
 | --- | --- | --- |
-| `delivery_mitm` | Met | Distribution is over HTTPS/TLS: crates.io (crate and index), GitHub, docs.rs. Publishing uses crates.io Trusted Publishing via GitHub Actions OIDC in [.github/workflows/release.yml](../.github/workflows/release.yml), exchanging a short-lived token rather than a stored API key. |
-| `delivery_unsigned` | Met | No hash or checksum is fetched over HTTP; cargo verifies the crates.io index and `.crate` checksums over HTTPS, and the release workflow fetches its version-availability script over HTTPS (`curl -fsSL`). |
+| `delivery_mitm` | Met | Distribution is over HTTPS/TLS: crates.io (crate and index), GitHub, docs.rs, and the multi-arch CLI container image `ghcr.io/kaleidl/kaleidl` (`linux/amd64`, `linux/arm64`) published by [.github/workflows/docker.yml](../.github/workflows/docker.yml) with buildx SLSA provenance (`provenance: mode=max`) and an SPDX SBOM attestation (`sbom: true`). Publishing uses crates.io Trusted Publishing via GitHub Actions OIDC in [.github/workflows/release.yml](../.github/workflows/release.yml), exchanging a short-lived token rather than a stored API key. |
+| `delivery_unsigned` | Met | No hash or checksum is fetched over HTTP; cargo verifies the crates.io index and `.crate` checksums over HTTPS, the release workflow fetches its version-availability script over HTTPS (`curl -fsSL`), and container images are content-addressed by digest with SLSA provenance and SPDX SBOM attestations attached to the image (`docker buildx imagetools inspect ghcr.io/kaleidl/kaleidl:<version>`), published with the workflow's short-lived `GITHUB_TOKEN`. |
 
 ### Publicly known vulnerabilities fixed
 
@@ -183,7 +183,7 @@ badge's N/A justification.
 
 | Criterion | Status | Evidence |
 | --- | --- | --- |
-| `no_leaked_credentials` | Met | No credentials, tokens or private keys are committed; CI uses the read-only `GITHUB_TOKEN` and the release workflow uses OIDC with no stored secret ([release.yml](../.github/workflows/release.yml)); Scorecard checks out with `persist-credentials: false` ([scorecard.yml](../.github/workflows/scorecard.yml)). Secret scanning and push protection are a repository setting (see [Owner follow-ups](#owner-follow-ups)). |
+| `no_leaked_credentials` | Met | No credentials, tokens or private keys are committed; CI uses the read-only `GITHUB_TOKEN`; the release workflow uses OIDC with no stored secret ([release.yml](../.github/workflows/release.yml)); the container image workflow logs in to ghcr.io with the workflow's own `GITHUB_TOKEN` (`packages: write`), with no stored registry secret ([docker.yml](../.github/workflows/docker.yml)); Scorecard checks out with `persist-credentials: false` ([scorecard.yml](../.github/workflows/scorecard.yml)). Secret scanning and push protection are a repository setting (see [Owner follow-ups](#owner-follow-ups)). |
 
 ## Analysis
 
