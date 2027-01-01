@@ -375,6 +375,19 @@ smoke test; [`bindings/`](bindings/README.md) carries the Java FFM, Go
 cgo and .NET P/Invoke bindings. The unified `kaleidl` CLI also builds
 for WASI (`cargo build --target wasm32-wasip1 --bin kaleidl`).
 
+## Verifying releases
+
+Every release is published through Trusted Publishing and is attested:
+
+- **GitHub artifact attestations**: the `.crate` tarball and a CycloneDX SBOM
+  carry build-provenance and SBOM attestations signed by GitHub Actions:
+
+  ```sh
+  gh attestation verify kaleidl-<version>.crate --repo kaleidl/kaleidl-rs
+  gh attestation verify kaleidl-<version>.crate --repo kaleidl/kaleidl-rs \
+    --predicate-type https://cyclonedx.org/bom
+  ```
+
 ## Links
 
 - [Playground](https://www.kaleidl.org/playground) — try a profile in the browser

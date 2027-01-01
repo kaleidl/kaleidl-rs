@@ -17,11 +17,15 @@ concurrency:
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
   publish:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # Registry versions are forever: refuse a dispatch whose number is
@@ -34,8 +38,31 @@ jobs:
             https://raw.githubusercontent.com/kaleidl/kaleidl-testsuite/main/tools/check_version_available.sh \
             -o /tmp/check_version_available.sh
           bash /tmp/check_version_available.sh "$version" crates.io
+      # crates.io records no signed provenance: package the crate and
+      # attest its build provenance and CycloneDX SBOM with GitHub
+      # artifact attestations, then publish the same crate
+      # (kaleidl/kaleidl-rs#175).
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: taiki-e/install-action@3e258e9f8bebcb4a8b78db183a4c155b8469827b # v2
+        with:
+          tool: cargo-cyclonedx@0.5.10
+      - name: Generate the lockfile for packaging
+        run: cargo generate-lockfile
+      - name: Package the crate
+        run: cargo package --locked
+      - name: Generate the CycloneDX SBOM
+        run: cargo cyclonedx --format json --spec-version 1.5
+      - name: Attest the crate build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: target/package/kaleidl-*.crate
+      - name: Attest the SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: target/package/kaleidl-*.crate
+          sbom-path: kaleidl.cdx.json
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1
         id: auth
-      - run: cargo publish
+      - run: cargo publish --locked
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}

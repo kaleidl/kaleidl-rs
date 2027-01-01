@@ -15,8 +15,8 @@ categories = ["text-processing"]
 exclude = ["wasm", "c-abi", "bindings"]
 [dependencies]
 precono = "0.1"
-rhoella = "0.3.63"
+rhoella = "0.3.81"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 serde_yaml = { package = "serde_yaml_ng", version = "0.10" }
-parsanol = "1.8.20"
+parsanol = "1.8.44"
