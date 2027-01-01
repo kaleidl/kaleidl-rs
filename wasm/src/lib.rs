@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! WebAssembly bindings for the kaleidl core (kaleidl/kaleidl-rs#79).
 //!
 //! JSON in, JSON out — the shapes the testsuite vectors use, so a browser

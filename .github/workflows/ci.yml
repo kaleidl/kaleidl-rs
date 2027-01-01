@@ -28,7 +28,12 @@ env:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Check out the rhoella-cldr data package (the CLDR plural tables)
@@ -43,8 +48,10 @@ jobs:
           ref: ${{ env.TESTSUITE_REF }}
           path: kaleidl-testsuite
       - name: Verify the vendored vectors match the testsuite
+        shell: bash
         run: diff -r vectors kaleidl-testsuite/vectors
       - name: Check that CITATION.cff parses as YAML
+        shell: bash
         run: ruby -ryaml -e 'YAML.load_file("CITATION.cff"); puts "CITATION.cff is valid YAML"'
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
@@ -52,8 +59,35 @@ jobs:
       # Cache the cargo target directory (kaleidl/kaleidl-testsuite#91).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy --all-targets --all-features -- -D warnings
       - run: cargo test
+        env:
+          RHOELLA_CLDR_DATA: ${{ github.workspace }}/rhoella-cldr/data
+      - name: Test with the developer binaries (the `tools` feature)
+        run: cargo test --features tools
+        env:
+          RHOELLA_CLDR_DATA: ${{ github.workspace }}/rhoella-cldr/data
+
+  # The declared MSRV (`rust-version` in Cargo.toml, kaleidl/kaleidl-rs#183):
+  # the oldest stable that builds the crate and all its targets (the
+  # `tools` binaries included). Raised only when a dependency or a
+  # language feature needs it.
+  msrv:
+    name: msrv (1.86)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Check out the rhoella-cldr data package (the CLDR plural tables)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: rhoella/rhoella-cldr
+          path: rhoella-cldr
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: "1.86"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo build --all-features
+      - run: cargo test --all-features
         env:
           RHOELLA_CLDR_DATA: ${{ github.workspace }}/rhoella-cldr/data
 
@@ -92,7 +126,7 @@ jobs:
       - name: Install wasm-bindgen-cli (the lock's wasm-bindgen version)
         run: |
           version=$(awk '/^name = "wasm-bindgen"$/ {getline; gsub(/version = |"/, ""); print; exit}' wasm/Cargo.lock)
-          if [ ! -x "$HOME/.cargo/bin/wasm-bindgen" ] || ! "$HOME/.cargo/bin/wasm-bindgen" --version | grep -q "$version"; then
+          if [ ! -x "$HOME/.cargo/bin/wasm-bindgen" ] || ! grep -q "$version" <<< "$("$HOME/.cargo/bin/wasm-bindgen" --version)"; then
             cargo install wasm-bindgen-cli --version "$version" --locked
           fi
       - name: Generate the wasm bindings (wasm/pkg)

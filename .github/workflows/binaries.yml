@@ -1,0 +1,185 @@
+name: binaries
+
+# Prebuilt release assets (kaleidl/kaleidl-rs#181): the `kaleidl` CLI for
+# Linux (x86_64/aarch64, gnu + musl), macOS (x86_64 + aarch64), Windows
+# x86_64 and WASI (`wasm32-wasip1`), and the C ABI libraries (cdylib +
+# staticlib + header) for the same native platforms, as tar.gz archives
+# (zip on Windows). The CLI archive names match
+# `[package.metadata.binstall]` in Cargo.toml so `cargo binstall kaleidl`
+# resolves them. Called by release.yml after the crate publish (and by
+# release-notes.yml for a backfill), or dispatched by hand with an
+# existing release tag.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "Release tag to build and attach assets to, e.g. v0.1.34"
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and attach assets to, e.g. v0.1.34"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: binaries-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+          - target: x86_64-apple-darwin
+            os: macos-latest
+          - target: aarch64-apple-darwin
+            os: macos-latest
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.tag }}
+      - name: Read the version from the tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${{ inputs.tag }}"
+          case "$tag" in
+            v*) echo "VERSION=${tag#v}" >> "$GITHUB_ENV" ;;
+            *) echo "tag must be v-prefixed: $tag" >&2; exit 1 ;;
+          esac
+      - name: Install musl tools
+        if: contains(matrix.target, 'musl')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: |
+            . -> target
+            c-abi -> c-abi/target
+      - name: Build the kaleidl CLI and the C ABI libraries
+        run: |
+          cargo build --release --target ${{ matrix.target }} --bin kaleidl
+          cargo build --manifest-path c-abi/Cargo.toml --release --target ${{ matrix.target }}
+      - name: Package the CLI and C ABI archives (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          target="${{ matrix.target }}"
+          version="$VERSION"
+          mkdir -p dist stage-cli stage-c-abi
+          cp "target/$target/release/kaleidl" stage-cli/
+          tar -czf "dist/kaleidl-v$version-$target.tar.gz" -C stage-cli kaleidl
+          # Rust drops the cdylib crate type on musl targets: the musl
+          # archives carry the staticlib (and header) only.
+          for lib in libkaleidl_c.so libkaleidl_c.dylib libkaleidl_c.a; do
+            if [ -f "c-abi/target/$target/release/$lib" ]; then
+              cp "c-abi/target/$target/release/$lib" stage-c-abi/
+            fi
+          done
+          cp c-abi/include/kaleidl.h stage-c-abi/
+          tar -czf "dist/kaleidl-c-v$version-$target.tar.gz" -C stage-c-abi .
+      - name: Package the CLI and C ABI archives (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $target = "${{ matrix.target }}"
+          $version = $env:VERSION
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path "target/$target/release/kaleidl.exe" `
+            -DestinationPath "dist/kaleidl-v$version-$target.zip"
+          $files = @(
+            "c-abi/target/$target/release/kaleidl_c.dll",
+            "c-abi/target/$target/release/kaleidl_c.lib",
+            "c-abi/include/kaleidl.h"
+          )
+          if (Test-Path "c-abi/target/$target/release/kaleidl_c.dll.lib") {
+            $files += "c-abi/target/$target/release/kaleidl_c.dll.lib"
+          }
+          Compress-Archive -Path $files -DestinationPath "dist/kaleidl-c-v$version-$target.zip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-assets-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  wasi:
+    name: wasm32-wasip1
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.tag }}
+      - name: Read the version from the tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${{ inputs.tag }}"
+          case "$tag" in
+            v*) echo "VERSION=${tag#v}" >> "$GITHUB_ENV" ;;
+            *) echo "tag must be v-prefixed: $tag" >&2; exit 1 ;;
+          esac
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: wasm32-wasip1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Build the WASI CLI
+        run: cargo build --release --target wasm32-wasip1 --bin kaleidl
+      - name: Package the WASI module
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist stage
+          cp target/wasm32-wasip1/release/kaleidl.wasm stage/
+          tar -czf "dist/kaleidl-v$VERSION-wasm32-wasip1.tar.gz" -C stage kaleidl.wasm
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-assets-wasm32-wasip1
+          path: dist/*
+          if-no-files-found: error
+
+  upload:
+    needs: [build, wasi]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: release-assets-*
+          path: dist
+          merge-multiple: true
+      - name: Attach the release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          ls -l dist
+          gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber

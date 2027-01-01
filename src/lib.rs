@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! kaleidl: MN 112 labeling engine (Rust port of the Ruby kaleidl reference).
 //! Conformance contract: kaleidl/kaleidl-testsuite.
 //!
@@ -42,12 +43,12 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 /// Loads a LADL profile from a file path, dispatching on the file
-/// extension: `.yaml`/`.yml` (case-insensitive) parse through serde_yaml,
-/// any other extension parses as the LML realization through the
-/// [`crate::lml`] path. MN 112 "Label style realizations" defines both
-/// as equally valid — equivalent realizations derive the same instance
-/// data. Mirrors `Kaleidl.load_profile` /
-/// `Kaleidl::ProfileLoader.load_file`.
+/// extension: `.yaml`/`.yml` (case-insensitive) parse through the
+/// `yaml_serde` backend (the `serde_yaml` dependency alias), any other
+/// extension parses as the LML realization through the [`crate::lml`]
+/// path. MN 112 "Label style realizations" defines both as equally
+/// valid — equivalent realizations derive the same instance data.
+/// Mirrors `Kaleidl.load_profile` / `Kaleidl::ProfileLoader.load_file`.
 pub fn load_profile(path: &str) -> std::result::Result<Profile, Error> {
     let extension = std::path::Path::new(path)
         .extension()
@@ -284,7 +285,7 @@ fn reject_yaml_tags(value: &serde_yaml::Value) -> std::result::Result<(), Error>
     }
 }
 
-/// MN 112 "Validation" forbids YAML aliases. serde_yaml resolves
+/// MN 112 "Validation" forbids YAML aliases. The YAML backend resolves
 /// aliases while parsing, so the raw source is checked first: an alias
 /// (`*name`) is a node token at a node-start position, outside quoted
 /// scalars, comments and block scalars.

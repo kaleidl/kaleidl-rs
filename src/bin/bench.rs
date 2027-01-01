@@ -289,7 +289,7 @@ fn relabel_table(iterations: usize) {
     let mut subclause_counter = 0usize;
     let subclause_us = mean_us(iterations, || {
         let index = subclause_counter / 2 % CLAUSES;
-        let figure = subclause_counter.is_multiple_of(2);
+        let figure = subclause_counter % 2 == 0;
         subclause_counter += 1;
         let clause = if figure {
             edited_clause(index, false)
@@ -301,7 +301,7 @@ fn relabel_table(iterations: usize) {
     let mut figure_counter = 0usize;
     let figure_us = mean_us(iterations, || {
         let index = figure_counter / 2 % CLAUSES;
-        let figure = figure_counter.is_multiple_of(2);
+        let figure = figure_counter % 2 == 0;
         figure_counter += 1;
         let clause = if figure {
             edited_clause(index, true)
@@ -313,7 +313,7 @@ fn relabel_table(iterations: usize) {
     let mut insert_counter = 0usize;
     let insert_us = mean_us(iterations, || {
         insert_counter += 1;
-        let root = with_inserted(insert_counter.is_multiple_of(2));
+        let root = with_inserted(insert_counter % 2 == 0);
         session.relabel(&[], root).unwrap();
     });
     drop(session);

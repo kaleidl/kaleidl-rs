@@ -71,15 +71,15 @@ file is the working evidence base for that registration, not a badge.
 
 | Criterion | Status | Evidence |
 | --- | --- | --- |
-| `version_unique` | Met | One version per release in [Cargo.toml](../Cargo.toml) (currently 0.1.34) and [CHANGELOG.md](../CHANGELOG.md); crates.io versions are immutable and the [release workflow](../.github/workflows/release.yml) refuses a version already on crates.io. |
+| `version_unique` | Met | One version per release in [Cargo.toml](../Cargo.toml) (currently 0.1.34) and [CHANGELOG.md](../CHANGELOG.md), kept in lockstep across `wasm/` and `c-abi/` by `tests/version_lockstep.rs`; crates.io versions are immutable and the [release workflow](../.github/workflows/release.yml) refuses a version already on crates.io. Each release is tagged `v<version>` (annotated) with a GitHub Release carrying the changelog notes and prebuilt CLI, WASI and C ABI assets ([release.yml](../.github/workflows/release.yml), [binaries.yml](../.github/workflows/binaries.yml)). |
 | `version_semver` | Met | Semantic Versioning (`0.1.x`) across the fleet; the shared fleet version is mirrored in [CITATION.cff](../CITATION.cff). |
-| `version_tags` | Owner | Releases are published to crates.io via the `release` workflow (`workflow_dispatch`) without creating git tags; no `v*` tags exist on the remote yet. `.github/workflows/sbom.yml` already triggers on `push: tags: ["v*"]`, so adopting tags is a maintainer decision (see [Owner follow-ups](#owner-follow-ups)). |
+| `version_tags` | Met | Every release creates the annotated `v<version>` tag on the release commit (plus the nested `bindings/go/v<version>` Go module tag) and a GitHub Release in the `release` workflow ([release.yml](../.github/workflows/release.yml)); `release-notes.yml` backfills tags and notes for an existing release. |
 
 ### Release notes
 
 | Criterion | Status | Evidence |
 | --- | --- | --- |
-| `release_notes` | Met | [CHANGELOG.md](../CHANGELOG.md) follows Keep a Changelog: each version has a dated human-readable summary grouped into Added/Changed/Fixed sections with issue links. |
+| `release_notes` | Met | [CHANGELOG.md](../CHANGELOG.md) follows Keep a Changelog: each version has a dated human-readable summary grouped into Added/Changed/Fixed sections with issue links; the GitHub Release body carries the CHANGELOG section for the version ([release.yml](../.github/workflows/release.yml)). |
 | `release_notes_vulns` | N/A | No publicly known vulnerability has been fixed in a release to date; the project has no CVE/GHSA history. The CHANGELOG is the place any future security fix will be recorded. |
 
 ## Reporting
@@ -169,14 +169,14 @@ badge's N/A justification.
 
 | Criterion | Status | Evidence |
 | --- | --- | --- |
-| `delivery_mitm` | Met | Distribution is over HTTPS/TLS: crates.io (crate and index), GitHub, docs.rs, and the multi-arch CLI container image `ghcr.io/kaleidl/kaleidl` (`linux/amd64`, `linux/arm64`) published by [.github/workflows/docker.yml](../.github/workflows/docker.yml) with buildx SLSA provenance (`provenance: mode=max`) and an SPDX SBOM attestation (`sbom: true`). Publishing uses crates.io Trusted Publishing via GitHub Actions OIDC in [.github/workflows/release.yml](../.github/workflows/release.yml), exchanging a short-lived token rather than a stored API key. |
+| `delivery_mitm` | Met | Distribution is over HTTPS/TLS: crates.io (crate and index), GitHub (including the prebuilt CLI, WASI and C ABI release assets on GitHub Releases), docs.rs, and the multi-arch CLI container image `ghcr.io/kaleidl/kaleidl` (`linux/amd64`, `linux/arm64`) published by [.github/workflows/docker.yml](../.github/workflows/docker.yml) with buildx SLSA provenance (`provenance: mode=max`) and an SPDX SBOM attestation (`sbom: true`). Publishing uses crates.io Trusted Publishing via GitHub Actions OIDC in [.github/workflows/release.yml](../.github/workflows/release.yml), exchanging a short-lived token rather than a stored API key. |
 | `delivery_unsigned` | Met | No hash or checksum is fetched over HTTP; cargo verifies the crates.io index and `.crate` checksums over HTTPS, the release workflow fetches its version-availability script over HTTPS (`curl -fsSL`), and container images are content-addressed by digest with SLSA provenance and SPDX SBOM attestations attached to the image (`docker buildx imagetools inspect ghcr.io/kaleidl/kaleidl:<version>`), published with the workflow's short-lived `GITHUB_TOKEN`. |
 
 ### Publicly known vulnerabilities fixed
 
 | Criterion | Status | Evidence |
 | --- | --- | --- |
-| `vulnerabilities_fixed_60_days` | Met | No unpatched medium-or-higher vulnerability is publicly known. Dependencies are checked against the RustSec advisory database on every push/PR and weekly by [.github/workflows/deny.yml](../.github/workflows/deny.yml) with [deny.toml](../deny.toml); the single ignored advisory (`RUSTSEC-2024-0449`, unmaintained `unsafe-libyaml` reached via `serde_yaml_ng` 0.10 with no fixed release) is documented with its reason in `deny.toml` and tracked for replacement. Dependabot opens weekly Cargo and Actions updates. |
+| `vulnerabilities_fixed_60_days` | Met | No unpatched medium-or-higher vulnerability is publicly known. Dependencies are checked against the RustSec advisory database on every push/PR and weekly by [.github/workflows/deny.yml](../.github/workflows/deny.yml) with [deny.toml](../deny.toml) and no advisory ignores. The YAML loader uses `yaml_serde` 0.10 over the safe `libyaml-rs` backend, replacing `serde_yaml_ng` / unmaintained `unsafe-libyaml` (RUSTSEC-2024-0449, kaleidl/kaleidl-rs#179). Dependabot opens weekly Cargo and Actions updates. |
 | `vulnerabilities_critical_fixed` | Met | [SECURITY.md](../SECURITY.md) scopes the vulnerability surface; the release workflow enforces the fleet version gate before publishing so a fix can be shipped as soon as it is confirmed. No critical vulnerability has been reported to date. |
 
 ### Other security issues
@@ -191,7 +191,7 @@ badge's N/A justification.
 
 | Criterion | Status | Evidence |
 | --- | --- | --- |
-| `static_analysis` | Met | `cargo clippy --all-targets -- -D warnings` runs on every push and PR ([.github/workflows/ci.yml](../.github/workflows/ci.yml)); `cargo fmt --check` enforces formatting; `cargo deny check` runs on every push/PR and weekly ([.github/workflows/deny.yml](../.github/workflows/deny.yml)); OpenSSF Scorecard runs weekly and on branch-protection changes ([.github/workflows/scorecard.yml](../.github/workflows/scorecard.yml)). |
+| `static_analysis` | Met | `cargo clippy --all-targets --all-features -- -D warnings` runs on every push and PR ([.github/workflows/ci.yml](../.github/workflows/ci.yml)); `cargo fmt --check` enforces formatting; `cargo deny check` runs on every push/PR and weekly ([.github/workflows/deny.yml](../.github/workflows/deny.yml)); `cargo-semver-checks` gates the public API against the latest crates.io release on every push and PR ([.github/workflows/semver.yml](../.github/workflows/semver.yml)); OpenSSF Scorecard runs weekly and on branch-protection changes ([.github/workflows/scorecard.yml](../.github/workflows/scorecard.yml)). |
 | `static_analysis_common_vulnerabilities` | Met | cargo-deny checks the dependency graph against the RustSec advisory database ([deny.toml](../deny.toml) `[advisories]`). No additional source-level SAST is configured beyond clippy; adding one is optional and not required for passing. |
 | `static_analysis_fixed` | Met | Static analysis gates the merge: clippy warnings are errors and cargo-deny failures fail CI. No outstanding medium-or-higher static-analysis findings. |
 | `static_analysis_often` | Met | Static analysis runs on every push and pull request (ci.yml, deny.yml), and weekly by schedule (deny.yml, scorecard.yml). |
@@ -220,23 +220,16 @@ These steps are external to the repository or need the project owner:
    publishes a GitHub release. After the first DOI is minted, add it to
    [CITATION.cff](../CITATION.cff) (`doi:` and/or `identifiers:` with
    `type: doi`) and to the Zenodo record.
-3. **Release tags (suggested `version_tags`).** The release workflow
-   publishes to crates.io without creating git tags. Decide whether to
-   tag releases (`v*`, which already triggers `sbom.yml`) and create the
-   tag in the release workflow or by hand.
-4. **Vulnerability response time.** State a 14-day initial-response
+3. **Vulnerability response time.** State a 14-day initial-response
    commitment in [SECURITY.md](../SECURITY.md) and operate it; also
    record the maintainers' secure-design and common-errors experience
    for `know_secure_design` / `know_common_errors`.
-5. **Issue responsiveness.** Maintain the majority-response expectation
+4. **Issue responsiveness.** Maintain the majority-response expectation
    for bug reports and enhancement requests (`report_responses`,
    `enhancement_responses`) and check it when the badge is reviewed.
-6. **Repository security settings.** Enable GitHub secret scanning and
+5. **Repository security settings.** Enable GitHub secret scanning and
    push protection (and branch protection on `main`) on the kaleidl
    organization repositories.
-7. **Review the tracked advisory.** Revisit the `RUSTSEC-2024-0449`
-   ignore in [deny.toml](../deny.toml) whenever `serde_yaml_ng` ships a
-   release not depending on unmaintained `unsafe-libyaml`.
-8. **Optional, silver-level groundwork.** GPG-signed release artifacts /
+6. **Optional, silver-level groundwork.** GPG-signed release artifacts /
    tags and a source-level SAST tool would be needed for the higher
    badge levels; not required for passing.

@@ -2,6 +2,7 @@
 name = "kaleidl"
 version = "0.1.34"
 edition = "2021"
+rust-version = "1.86"
 license = "MIT"
 description = "Declarative document labeling and numbering engine (MN 112 / LADL): clauses, annexes, figures, tables, notes, cross-references — deterministic across Ruby, Python, Rust and TypeScript"
 repository = "https://github.com/kaleidl/kaleidl-rs"
@@ -9,14 +10,79 @@ homepage = "https://www.kaleidl.org"
 documentation = "https://docs.rs/kaleidl"
 keywords = ["mn-112", "ladl", "labeling", "numbering", "cross-references"]
 categories = ["text-processing"]
+# The binaries are declared explicitly: `kaleidl` is installed by
+# `cargo install kaleidl`; the developer and vector-generation binaries
+# are behind the `tools` feature (kaleidl/kaleidl-rs#182).
+autobins = false
 # The WebAssembly bindings (wasm/) and the C ABI crate (c-abi/) with
 # its language bindings (bindings/) are separate packages, not published
 # with the core crate.
 exclude = ["wasm", "c-abi", "bindings"]
+
 [dependencies]
 precono = "0.1"
 rhoella = "0.3.81"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
-serde_yaml = { package = "serde_yaml_ng", version = "0.10" }
+serde_yaml = { package = "yaml_serde", version = "0.10" }
 parsanol = "1.8.44"
+
+[features]
+# The developer and vector-generation binaries (`bench`, `check_realization`,
+# `coverage`, `gen_vectors`, `lint`, `manifest`, `relabel`); off by default so
+# `cargo install kaleidl` installs only the `kaleidl` CLI.
+tools = []
+
+[[bin]]
+name = "kaleidl"
+path = "src/bin/kaleidl.rs"
+
+[[bin]]
+name = "bench"
+path = "src/bin/bench.rs"
+required-features = ["tools"]
+
+[[bin]]
+name = "check_realization"
+path = "src/bin/check_realization.rs"
+required-features = ["tools"]
+
+[[bin]]
+name = "coverage"
+path = "src/bin/coverage.rs"
+required-features = ["tools"]
+
+[[bin]]
+name = "gen_vectors"
+path = "src/bin/gen_vectors.rs"
+required-features = ["tools"]
+
+[[bin]]
+name = "lint"
+path = "src/bin/lint.rs"
+required-features = ["tools"]
+
+[[bin]]
+name = "manifest"
+path = "src/bin/manifest.rs"
+required-features = ["tools"]
+
+[[bin]]
+name = "relabel"
+path = "src/bin/relabel.rs"
+required-features = ["tools"]
+
+[package.metadata.docs.rs]
+# Document the library API; the `tools` feature only gates dev binaries.
+no-default-features = true
+
+[package.metadata.binstall]
+# The release archives binaries.yml builds (kaleidl/kaleidl-rs#181): the
+# binary sits at the archive root.
+pkg-url = "{ repo }/releases/download/v{ version }/kaleidl-v{ version }-{ target }.tar.gz"
+bin-dir = "{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-url = "{ repo }/releases/download/v{ version }/kaleidl-v{ version }-{ target }.zip"
+pkg-fmt = "zip"

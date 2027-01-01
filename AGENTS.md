@@ -25,7 +25,7 @@ labeling specification, LADL). Read this file and `CONTRIBUTING.md` first.
 | Path | What lives there |
 | --- | --- |
 | `src/lib.rs`, `src/lint.rs`, `src/diagnostics.rs`, `src/lml.rs`, `src/catalogue.rs` | Public API (`Engine`, `Element`, `Result`, `Label`, `Session`); lint and Precono diagnostics; LML parser/writer; embedded convention and flavor catalogues |
-| `src/bin/` | The `kaleidl` CLI and the `gen_vectors`, `check_realization`, `coverage`, `manifest`, `bench`, `relabel`, `lint` bins |
+| `src/bin/` | The `kaleidl` CLI and, behind the `tools` feature, the `gen_vectors`, `check_realization`, `coverage`, `manifest`, `bench`, `relabel`, `lint` bins |
 | `tests/`, `examples/` | Integration tests (including `golden_parity.rs`); `quickstart.rs`, `flatten.rs` |
 | `vectors/` | Vendored snapshot of kaleidl-testsuite at `TESTSUITE_REF` — never hand-edit |
 | `wasm/`, `c-abi/`, `bindings/` | The wasm crate (`wasm/pkg` is build output), the C ABI crate and header, Java/Go/.NET bindings |
@@ -40,11 +40,18 @@ clone it and point `RHOELLA_CLDR_DATA` at its `data` directory.
 git clone --depth 1 https://github.com/rhoella/rhoella-cldr.git
 export RHOELLA_CLDR_DATA="$PWD/rhoella-cldr/data"
 cargo fmt --check
-cargo clippy --all-targets -- -D warnings
+cargo clippy --all-targets --all-features -- -D warnings
 cargo test                 # the suite, including vector parity
+cargo test --features tools # also the dev-bin tests
 cargo test golden_parity   # one target
 cargo run --example quickstart
 ```
+
+`cargo install kaleidl` installs only the `kaleidl` CLI: the dev bins
+are behind the `tools` feature (`cargo build --release --bins --features
+tools` builds all eight). The declared MSRV (`rust-version` in
+Cargo.toml) is built and tested by the `msrv` CI job; `ci.yml` runs the
+suite on Linux, macOS and Windows.
 
 Sub-crates and extra gates (as `.github/workflows/ci.yml` and `fuzz.yml` run them):
 
@@ -59,9 +66,9 @@ cargo install cargo-fuzz && cd fuzz && cargo +nightly fuzz run lml|yaml|label
 Vector authority — expected maps are regenerated with these bins, never by hand:
 
 ```sh
-cargo run --bin gen_vectors -- <profile.lml|profile.yaml> <document.json> <out.json> [labels.json]
-cargo run --bin check_realization -- <profile.lml> <profile.yaml>
-cargo run --bin coverage -- <profile.yaml> <documents-dir>
+cargo run --features tools --bin gen_vectors -- <profile.lml|profile.yaml> <document.json> <out.json> [labels.json]
+cargo run --features tools --bin check_realization -- <profile.lml> <profile.yaml>
+cargo run --features tools --bin coverage -- <profile.yaml> <documents-dir>
 ```
 
 ## Conventions
@@ -82,11 +89,19 @@ cargo run --bin coverage -- <profile.yaml> <documents-dir>
 ### Version sync and releases
 
 - Patch versions on the core line: the maintainer sets the number and bumps
-  `Cargo.toml`, `wasm/Cargo.toml`, `CITATION.cff` and the changelog in a PR.
+  `Cargo.toml`, `wasm/Cargo.toml`, `c-abi/Cargo.toml`, `CITATION.cff` and
+  `docs/ossf-best-practices.md` in a PR together with the changelog entry;
+  `tests/version_lockstep.rs` fails if the three crate manifests disagree.
   Never pick a version number unasked.
 - Publishing goes through the `release` workflow (`workflow_dispatch`),
   crates.io Trusted Publishing; it refuses a version already on the registry.
-  Never publish by hand.
+  It then tags `v<version>` (and `bindings/go/v<version>`), creates the
+  GitHub Release with the CHANGELOG section, and calls `binaries.yml` for
+  the prebuilt CLI/WASI/C ABI assets. Because `GITHUB_TOKEN`-created events
+  do not trigger other workflows, dispatch `docker.yml` and `sbom.yml` by
+  hand after a release; `release-notes.yml` backfills tags, notes and
+  assets for an existing release without firing them. Never publish by
+  hand.
 
 ### Commits and pull requests
 
@@ -103,9 +118,11 @@ cargo run --bin coverage -- <profile.yaml> <documents-dir>
   push tags, never merge a PR. Branch from `main`, push, open a PR; CI green.
 - Never delete source files you did not create; flag them instead. Every
   public method and behavioral edge case gets a test; assert behavior.
-- Dependencies stay deliberately few (`serde`, `serde_json`, `serde_yaml_ng`,
-  `parsanol`, `rhoella`, `precono`); do not add one unless the task requires
-  it. Dependency floors move with the release wave.
+- Dependencies stay deliberately few (`serde`, `serde_json`, `serde_yaml`
+  — the `yaml_serde` package — `parsanol`, `rhoella`, `precono`); do not
+  add one unless the task requires it. The YAML backend is `yaml_serde`
+  (safe `libyaml-rs`; `serde_yaml_ng`/`unsafe-libyaml` are gone,
+  kaleidl/kaleidl-rs#179). Dependency floors move with the release wave.
 - **Where to change what** — engine: `src/lib.rs`; CLI: `src/bin/kaleidl.rs` +
   `README.md`; lint: `src/lint.rs`, `src/diagnostics.rs`; LML: `src/lml.rs`;
   catalogues: `src/catalogue.rs`; wasm/C ABI/bindings: `wasm/`, `c-abi/`,

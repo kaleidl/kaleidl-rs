@@ -465,6 +465,7 @@ fn the_anchor_property_round_trips_lml_yaml_lml_and_compiled() {
     );
 }
 
+#[cfg(feature = "tools")]
 #[test]
 fn check_realization_treats_anchor_like_any_other_property() {
     let dir =

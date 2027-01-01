@@ -1,0 +1,34 @@
+name: semver
+
+# API compatibility gate (kaleidl/kaleidl-rs#183): cargo-semver-checks
+# compares the crate's public API against the latest version published
+# to crates.io, so an accidental breaking change fails the pull request
+# instead of reaching the runtimes.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  semver:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: taiki-e/install-action@3e258e9f8bebcb4a8b78db183a4c155b8469827b # v2
+        with:
+          tool: cargo-semver-checks@0.52.0
+      # The default baseline is the latest non-yanked version on
+      # crates.io; a version that has never been published passes
+      # trivially, and every later change is checked against what users
+      # already depend on.
+      - name: Check the public API against the latest crates.io release
+        run: cargo semver-checks check-release

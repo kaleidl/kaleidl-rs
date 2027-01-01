@@ -112,6 +112,20 @@ fn an_alias_like_text_inside_quotes_or_scalars_is_not_rejected() {
 }
 
 #[test]
+fn rejects_invalid_yaml_syntax_with_a_parse_error() {
+    match load_yaml("schema: mn112/1\ninstances: [unclosed\n") {
+        Err(Error::Parse(err)) => {
+            let message = err.to_string();
+            assert!(
+                message.contains("YAML profile parse failed"),
+                "the parse failure carries the loader context: {message}"
+            );
+        }
+        other => panic!("invalid YAML syntax: expected ParseError, got {other:?}"),
+    }
+}
+
+#[test]
 fn lml_enforces_the_same_validation_rules() {
     let duplicate = "instance S < LabelStyle { name = \"S\" }\n\
                      instance S < LabelStyle { name = \"T\" }\n";

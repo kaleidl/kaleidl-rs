@@ -475,6 +475,7 @@ instances:
   properties: { pattern: "%n" }
 "#;
 
+#[cfg(feature = "tools")]
 #[test]
 fn the_lint_bin_projects_sarif_for_a_smelly_profile() {
     let path =
