@@ -28,7 +28,7 @@ use serde_json::{json, Map, Value};
 use crate::{Error, Instance, Profile};
 
 /// The sealed parsanol `ladl` grammar artifact, byte-exact as baked by
-/// parsanol/grammars.
+/// parsanol/grammars (LF line endings).
 pub const LML_ARTIFACT: &str = include_str!("lml-artifact.json");
 
 /// The artifact seal — the checksum the envelope carries; verified on
@@ -82,11 +82,30 @@ impl From<parsanol::PargError> for LmlError {
     }
 }
 
+/// The artifact text with line endings normalized to LF. The seal is a
+/// raw-byte digest over the LF source, so a CRLF checkout of the
+/// vendored `lml-artifact.json` (Windows `core.autocrlf`, an archive
+/// tool that rewrites line endings, a mirror) must not break
+/// verification (kaleidl/kaleidl-rs#183).
+fn normalized_artifact_text(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.contains('\r') {
+        std::borrow::Cow::Owned(normalize_line_endings(text))
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    }
+}
+
+/// Parse a `ladl` artifact text and verify it against its seal,
+/// tolerating CRLF line endings in the vendored file.
+fn verify_artifact(text: &str) -> Result<PargArtifact, LmlError> {
+    PargArtifact::from_json(&normalized_artifact_text(text)).map_err(LmlError::from)
+}
+
 /// The checksum-verified artifact, loaded once per process.
 fn lml_artifact() -> &'static PargArtifact {
     static ARTIFACT: OnceLock<PargArtifact> = OnceLock::new();
     ARTIFACT.get_or_init(|| {
-        PargArtifact::from_json(LML_ARTIFACT)
+        verify_artifact(LML_ARTIFACT)
             .expect("the vendored lml artifact must verify against its seal")
     })
 }
@@ -998,11 +1017,27 @@ mod tests {
 
     #[test]
     fn the_vendored_artifact_verifies_against_its_seal() {
-        let artifact = PargArtifact::from_json(LML_ARTIFACT).expect("artifact must verify");
+        let artifact = verify_artifact(LML_ARTIFACT).expect("artifact must verify");
         assert_eq!(artifact.grammar_name(), Some("Ladl"));
         assert_eq!(artifact.shape(), Some("parsanol-tree/v2"));
         assert_eq!(artifact.checksum(), Some(LML_ARTIFACT_CHECKSUM));
         assert_eq!(artifact.entry_names(), vec!["main"]);
+    }
+
+    #[test]
+    fn a_crlf_checkout_of_the_artifact_verifies_against_the_lf_seal() {
+        // A Windows checkout with core.autocrlf=true rewrites the vendored
+        // artifact to CRLF; verification normalizes it back to the LF
+        // bytes the seal was baked over. Build the fixture from the LF
+        // form so the test holds under either line-ending checkout.
+        let lf = normalize_line_endings(LML_ARTIFACT);
+        assert!(!lf.contains('\r'), "the LF form carries no CR");
+        let crlf = lf.replace('\n', "\r\n");
+        assert!(crlf.contains("\r\n"), "the fixture really is CRLF");
+        let artifact =
+            verify_artifact(&crlf).expect("a CRLF checkout must verify against the LF seal");
+        assert_eq!(artifact.grammar_name(), Some("Ladl"));
+        assert_eq!(artifact.checksum(), Some(LML_ARTIFACT_CHECKSUM));
     }
 
     #[test]
