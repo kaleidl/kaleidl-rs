@@ -8,7 +8,10 @@ name: binaries
 # `[package.metadata.binstall]` in Cargo.toml so `cargo binstall kaleidl`
 # resolves them. Called by release.yml after the crate publish (and by
 # release-notes.yml for a backfill), or dispatched by hand with an
-# existing release tag.
+# existing release tag. Each job attests its archives with GitHub artifact
+# attestations (build provenance) before uploading them
+# (kaleidl/kaleidl-rs#197), so sign-release.yml can publish the combined
+# provenance asset.
 on:
   workflow_call:
     inputs:
@@ -36,6 +39,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     permissions:
       contents: write # attach this target's archives to the GitHub Release
+      id-token: write # keyless build-provenance attestation via the Actions OIDC token
+      attestations: write # store the build-provenance attestations
+      artifact-metadata: write # record the attested artifacts
     strategy:
       fail-fast: false
       matrix:
@@ -117,6 +123,10 @@ jobs:
             $files += "c-abi/target/$target/release/kaleidl_c.dll.lib"
           }
           Compress-Archive -Path $files -DestinationPath "dist/kaleidl-c-v$version-$target.zip"
+      - name: Attest the release archives (build provenance)
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: dist/*
       - name: Attach the release assets (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -143,6 +153,9 @@ jobs:
     runs-on: macos-latest
     permissions:
       contents: write # attach the macOS archives to the GitHub Release
+      id-token: write # keyless build-provenance attestation via the Actions OIDC token
+      attestations: write # store the build-provenance attestations
+      artifact-metadata: write # record the attested artifacts
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -185,6 +198,10 @@ jobs:
             cp c-abi/include/kaleidl.h stage-c-abi/
             tar -czf "dist/kaleidl-c-v$version-$target.tar.gz" -C stage-c-abi .
           done
+      - name: Attest the release archives (build provenance)
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: dist/*
       - name: Attach the release assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -196,6 +213,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write # attach the WASI archive to the GitHub Release
+      id-token: write # keyless build-provenance attestation via the Actions OIDC token
+      attestations: write # store the build-provenance attestations
+      artifact-metadata: write # record the attested artifacts
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -222,6 +242,10 @@ jobs:
           mkdir -p dist stage
           cp target/wasm32-wasip1/release/kaleidl.wasm stage/
           tar -czf "dist/kaleidl-v$VERSION-wasm32-wasip1.tar.gz" -C stage kaleidl.wasm
+      - name: Attest the release archive (build provenance)
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: dist/*
       - name: Attach the release assets
         env:
           GH_TOKEN: ${{ github.token }}

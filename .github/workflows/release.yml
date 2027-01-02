@@ -12,8 +12,9 @@ name: release
 # `bindings/go/v<version>` tags, creates the GitHub Release with the
 # CHANGELOG section for the version, calls binaries.yml to attach the
 # prebuilt CLI, WASI and C ABI assets (kaleidl/kaleidl-rs#181), then
-# calls sign-release.yml to attach SHA256SUMS and its keyless Sigstore
-# signature (kaleidl/kaleidl-rs#193).
+# calls sign-release.yml to attach SHA256SUMS, its keyless Sigstore
+# signature (kaleidl/kaleidl-rs#193) and the combined build-attestation
+# provenance asset (kaleidl/kaleidl-rs#197).
 
 on:
   workflow_dispatch:
@@ -133,18 +134,23 @@ jobs:
     needs: publish
     permissions:
       contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     uses: ./.github/workflows/binaries.yml
     with:
       tag: v${{ needs.publish.outputs.version }}
 
-  # SHA256SUMS (the crates.io crate checksum plus every release asset) and
-  # its keyless Sigstore signature, attached once the binaries job has
-  # uploaded its assets (kaleidl/kaleidl-rs#193).
+  # SHA256SUMS (the crates.io crate checksum plus every release asset), its
+  # keyless Sigstore signature and the combined build-attestation provenance
+  # asset, attached once the binaries job has uploaded its assets
+  # (kaleidl/kaleidl-rs#193, kaleidl/kaleidl-rs#197).
   sign:
     needs: [publish, binaries]
     permissions:
       contents: write
       id-token: write
+      attestations: read
     uses: ./.github/workflows/sign-release.yml
     with:
       tag: v${{ needs.publish.outputs.version }}
