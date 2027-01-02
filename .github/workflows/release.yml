@@ -10,8 +10,10 @@ name: release
 #
 # After the publish the workflow records the annotated `v<version>` and
 # `bindings/go/v<version>` tags, creates the GitHub Release with the
-# CHANGELOG section for the version, and calls binaries.yml to attach
-# the prebuilt CLI, WASI and C ABI assets (kaleidl/kaleidl-rs#181).
+# CHANGELOG section for the version, calls binaries.yml to attach the
+# prebuilt CLI, WASI and C ABI assets (kaleidl/kaleidl-rs#181), then
+# calls sign-release.yml to attach SHA256SUMS and its keyless Sigstore
+# signature (kaleidl/kaleidl-rs#193).
 
 on:
   workflow_dispatch:
@@ -88,8 +90,9 @@ jobs:
       # Events created with GITHUB_TOKEN do not trigger other workflows
       # (GitHub's event-chaining rule): this release does NOT run the
       # release-triggered docker.yml or sbom.yml. Dispatch those by hand
-      # after a release (see CONTRIBUTING.md); the binaries job below is
-      # called directly, so the release assets still publish.
+      # after a release (see CONTRIBUTING.md); the binaries and sign jobs
+      # below are called directly, so the release assets still publish
+      # and are signed.
       - name: Create the annotated tags and the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -131,5 +134,17 @@ jobs:
     permissions:
       contents: write
     uses: ./.github/workflows/binaries.yml
+    with:
+      tag: v${{ needs.publish.outputs.version }}
+
+  # SHA256SUMS (the crates.io crate checksum plus every release asset) and
+  # its keyless Sigstore signature, attached once the binaries job has
+  # uploaded its assets (kaleidl/kaleidl-rs#193).
+  sign:
+    needs: [publish, binaries]
+    permissions:
+      contents: write
+      id-token: write
+    uses: ./.github/workflows/sign-release.yml
     with:
       tag: v${{ needs.publish.outputs.version }}
