@@ -413,12 +413,35 @@ artifact is attached to each release.
 
 Every release is tagged `v<version>` (annotated) on the release commit,
 with a nested `bindings/go/v<version>` tag for the Go module, and has a
-GitHub Release carrying the CHANGELOG section and the prebuilt CLI,
-WASI and C ABI assets:
+GitHub Release carrying the CHANGELOG section, the prebuilt CLI, WASI
+and C ABI assets, and a signed checksum manifest:
 
 ```sh
 gh release download v<version> --repo kaleidl/kaleidl-rs
 ```
+
+### Checksums and Sigstore signature
+
+Each release attaches `SHA256SUMS` — the crates.io checksum of
+`kaleidl-<version>.crate` followed by the SHA-256 of every release
+asset, sorted by filename — and `SHA256SUMS.sigstore.json`, its keyless
+Sigstore signature bundle made by cosign with the release workflow's
+short-lived GitHub OIDC identity. Verify the signature against this
+repository's workflow, then check the downloaded assets against the
+manifest:
+
+```sh
+cosign verify-blob \
+  --bundle SHA256SUMS.sigstore.json \
+  --certificate-identity-regexp '^https://github.com/kaleidl/kaleidl-rs/' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  SHA256SUMS
+sha256sum -c SHA256SUMS --ignore-missing
+```
+
+`--ignore-missing` skips the `kaleidl-<version>.crate` line, which is not
+a release asset: the crate comes from crates.io, whose checksum the
+manifest records.
 
 The crate is published through Trusted Publishing and is attested:
 
