@@ -3,6 +3,28 @@
 All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.36] - 2027-01-02
+
+### Added
+
+- Signed release manifest (kaleidl/kaleidl-rs#193): `sign-release.yml`
+  attaches `SHA256SUMS` — the crates.io checksum of
+  `kaleidl-<version>.crate` followed by the sha256 of every release asset,
+  sorted by filename — and its keyless Sigstore signature bundle
+  (`SHA256SUMS.sigstore.json`) to every GitHub Release. `release.yml` calls
+  it after the publish and binaries jobs; the signature is made with
+  cosign and the workflow's GitHub OIDC identity and verified before
+  upload, and `sign-release.yml` can also be dispatched by hand to backfill
+  an existing release.
+
+### Changed
+
+- Dependency floors refreshed to the current published versions
+  (kaleidl/kaleidl-rs#195): `rhoella` 0.3.83 (was 0.3.81), `parsanol`
+  1.8.45 (was 1.8.44).
+- Container image examples in `README.md` refreshed to 0.1.36;
+  `docs/ossf-best-practices.md` carries the 0.1.36 release version.
+
 ## [0.1.35] - 2027-01-02
 
 ### Added
