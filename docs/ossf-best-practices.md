@@ -54,7 +54,7 @@ file is the working evidence base for that registration, not a badge.
 | `sites_https` | Met | Project sites use HTTPS: <https://github.com/kaleidl/kaleidl-rs>, <https://www.kaleidl.org>, <https://crates.io/crates/kaleidl>, <https://docs.rs/kaleidl>. |
 | `discussion` | Met | GitHub Issues with templates ([.github/ISSUE_TEMPLATE](../.github/ISSUE_TEMPLATE)), GitHub Discussions ([CONTRIBUTING.md](../CONTRIBUTING.md#issues-and-discussions)), and pull requests — all searchable, URL-addressable, and usable without client-side proprietary software. |
 | `english` | Met | All documentation, issues and pull requests are in English. |
-| `maintained` | Met | Actively maintained: [CHANGELOG.md](../CHANGELOG.md) records the 0.1.x releases (latest 0.1.35, 2027-01-02); CI, cargo-deny, fuzzing, SBOM and Scorecard workflows run; Dependabot is configured in [.github/dependabot.yml](../.github/dependabot.yml). |
+| `maintained` | Met | Actively maintained: [CHANGELOG.md](../CHANGELOG.md) records the 0.1.x releases (latest 0.1.36, 2027-01-02); CI, cargo-deny, fuzzing, SBOM and Scorecard workflows run; Dependabot is configured in [.github/dependabot.yml](../.github/dependabot.yml). |
 
 ## Change Control
 
@@ -71,7 +71,7 @@ file is the working evidence base for that registration, not a badge.
 
 | Criterion | Status | Evidence |
 | --- | --- | --- |
-| `version_unique` | Met | One version per release in [Cargo.toml](../Cargo.toml) (currently 0.1.35) and [CHANGELOG.md](../CHANGELOG.md), kept in lockstep across `wasm/` and `c-abi/` by `tests/version_lockstep.rs`; crates.io versions are immutable and the [release workflow](../.github/workflows/release.yml) refuses a version already on crates.io. Each release is tagged `v<version>` (annotated) with a GitHub Release carrying the changelog notes and prebuilt CLI, WASI and C ABI assets ([release.yml](../.github/workflows/release.yml), [binaries.yml](../.github/workflows/binaries.yml)). |
+| `version_unique` | Met | One version per release in [Cargo.toml](../Cargo.toml) (currently 0.1.36) and [CHANGELOG.md](../CHANGELOG.md), kept in lockstep across `wasm/` and `c-abi/` by `tests/version_lockstep.rs`; crates.io versions are immutable and the [release workflow](../.github/workflows/release.yml) refuses a version already on crates.io. Each release is tagged `v<version>` (annotated) with a GitHub Release carrying the changelog notes and prebuilt CLI, WASI and C ABI assets ([release.yml](../.github/workflows/release.yml), [binaries.yml](../.github/workflows/binaries.yml)). |
 | `version_semver` | Met | Semantic Versioning (`0.1.x`) across the fleet; the shared fleet version is mirrored in [CITATION.cff](../CITATION.cff). |
 | `version_tags` | Met | Every release creates the annotated `v<version>` tag on the release commit (plus the nested `bindings/go/v<version>` Go module tag) and a GitHub Release in the `release` workflow ([release.yml](../.github/workflows/release.yml)); `release-notes.yml` backfills tags and notes for an existing release. |
 

@@ -1,6 +1,6 @@
 [package]
 name = "kaleidl"
-version = "0.1.35"
+version = "0.1.36"
 edition = "2021"
 rust-version = "1.86"
 license = "MIT"
@@ -21,11 +21,11 @@ exclude = ["wasm", "c-abi", "bindings"]
 
 [dependencies]
 precono = "0.1"
-rhoella = "0.3.81"
+rhoella = "0.3.83"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 serde_yaml = { package = "yaml_serde", version = "0.10" }
-parsanol = "1.8.44"
+parsanol = "1.8.45"
 
 [features]
 # The developer and vector-generation binaries (`bench`, `check_realization`,
