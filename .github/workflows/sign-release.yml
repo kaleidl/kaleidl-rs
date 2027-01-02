@@ -1,17 +1,24 @@
 name: sign-release
 
-# Signed release manifest (kaleidl/kaleidl-rs#193): attaches SHA256SUMS —
-# the crates.io checksum of `kaleidl-<version>.crate` followed by the
-# sha256 of every asset on the GitHub Release, sorted by filename — and
-# its keyless Sigstore signature bundle (SHA256SUMS.sigstore.json) to the
-# release. The manifest lets anyone check that a downloaded release asset
-# is the one published, and that the crate on crates.io matches the
-# release; the signature, made by cosign with the workflow's short-lived
-# GitHub OIDC identity rather than a long-lived key, proves both came from
-# this repository's release workflow (OpenSSF Scorecard Signed-Releases).
-# The signature is verified before it is uploaded. Called by release.yml
-# after the publish and binaries jobs, or dispatched by hand to backfill
-# an existing release (from main):
+# Signed release manifest (kaleidl/kaleidl-rs#193) and release provenance
+# (kaleidl/kaleidl-rs#197): attaches SHA256SUMS — the crates.io checksum of
+# `kaleidl-<version>.crate` followed by the sha256 of every asset on the
+# GitHub Release, sorted by filename — and its keyless Sigstore signature
+# bundle (SHA256SUMS.sigstore.json) to the release, plus
+# provenance-<version>.intoto.jsonl, the combined GitHub artifact
+# attestations (build provenance and SBOM) of the attested release archives
+# and the published crate. The manifest lets anyone check that a downloaded
+# release asset is the one published, and that the crate on crates.io
+# matches the release; the signature, made by cosign with the workflow's
+# short-lived GitHub OIDC identity rather than a long-lived key, proves both
+# came from this repository's release workflow (OpenSSF Scorecard
+# Signed-Releases). The signature is verified before it is uploaded. The
+# provenance file is the exact JSONL output of `gh attestation download`,
+# concatenated over the attested artifacts; artifacts without an
+# attestation are skipped. Its `provenance-` name stays outside the
+# `kaleidl-*` glob that builds SHA256SUMS, so a re-run reproduces the same
+# manifest. Called by release.yml after the publish and binaries jobs, or
+# dispatched by hand to backfill an existing release (from main):
 #
 #   gh workflow run sign-release.yml -f tag=vX.Y.Z
 #
@@ -23,9 +30,11 @@ name: sign-release
 #     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
 #     SHA256SUMS
 #   sha256sum -c SHA256SUMS --ignore-missing
+#   gh attestation verify <asset> --repo kaleidl/kaleidl-rs
 #
 # (`--ignore-missing` skips the crates.io `.crate` line, which is not a
-# release asset.)
+# release asset. `gh attestation verify` can also verify offline against
+# provenance-<version>.intoto.jsonl with `--bundle`.)
 on:
   workflow_call:
     inputs:
@@ -50,8 +59,9 @@ jobs:
   sign:
     runs-on: ubuntu-latest
     permissions:
-      contents: write # attach SHA256SUMS and its signature bundle to the GitHub Release
+      contents: write # attach SHA256SUMS, its signature bundle and the provenance asset to the GitHub Release
       id-token: write # keyless cosign signing: the Actions OIDC token becomes a short-lived certificate
+      attestations: read # download the artifacts' GitHub artifact attestations
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -118,3 +128,63 @@ jobs:
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
             "$dir/SHA256SUMS" "$dir/SHA256SUMS.sigstore.json"
+      - name: Attach the build-attestation provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/sign"
+          version="${TAG#v}"
+          crate="kaleidl-$version.crate"
+          # Verify the downloaded crate against the crates.io checksum
+          # already recorded in SHA256SUMS before trusting its attestation.
+          expected=$(awk -v crate="$crate" '$2 == crate { print $1 }' "$dir/SHA256SUMS")
+          if ! grep -Eq '^[0-9a-f]{64}$' <<< "$expected"; then
+            echo "SHA256SUMS has no crates.io checksum for $crate" >&2
+            exit 1
+          fi
+          curl -fsSL -A "kaleidl-release-signer (https://kaleidl.org)" \
+            "https://static.crates.io/crates/kaleidl/$crate" -o "$dir/$crate"
+          actual=$(sha256sum "$dir/$crate" | awk '{print $1}')
+          if [ "$actual" != "$expected" ]; then
+            echo "$crate does not match the crates.io checksum in SHA256SUMS: $actual != $expected" >&2
+            exit 1
+          fi
+          bundles="$dir/attestations"
+          mkdir -p "$bundles"
+          provenance="$dir/provenance-$version.intoto.jsonl"
+          : > "$provenance"
+          collect() {
+            local artifact="$1" name out log file count
+            name=$(basename "$artifact")
+            out="$bundles/$name"
+            mkdir -p "$out"
+            log="$out/download.log"
+            if (cd "$out" && gh attestation download "$artifact" --repo "$GITHUB_REPOSITORY" >"$log" 2>&1); then
+              count=0
+              for file in "$out"/*.jsonl; do
+                if [ -f "$file" ]; then
+                  cat "$file" >> "$provenance"
+                  count=$((count + 1))
+                fi
+              done
+              if [ "$count" -gt 0 ]; then
+                echo "collected attestations for $name"
+                return 0
+              fi
+            fi
+            echo "no attestation for $name; skipping: $(tr '\n' ' ' < "$log")"
+          }
+          shopt -s nullglob
+          for artifact in "$dir/assets/"* "$dir/$crate"; do
+            [ -f "$artifact" ] || continue
+            collect "$artifact"
+          done
+          lines=$(awk 'END { print NR }' "$provenance")
+          if [ "$lines" -eq 0 ]; then
+            echo "no GitHub artifact attestations exist for any artifact of $TAG; cannot attach provenance-$version.intoto.jsonl" >&2
+            exit 1
+          fi
+          echo "provenance-$version.intoto.jsonl carries $lines attestation bundle line(s)"
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "$provenance"

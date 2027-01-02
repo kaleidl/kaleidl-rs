@@ -414,7 +414,7 @@ artifact is attached to each release.
 Every release is tagged `v<version>` (annotated) on the release commit,
 with a nested `bindings/go/v<version>` tag for the Go module, and has a
 GitHub Release carrying the CHANGELOG section, the prebuilt CLI, WASI
-and C ABI assets, and a signed checksum manifest:
+and C ABI assets, a signed checksum manifest, and build provenance:
 
 ```sh
 gh release download v<version> --repo kaleidl/kaleidl-rs
@@ -443,16 +443,34 @@ sha256sum -c SHA256SUMS --ignore-missing
 a release asset: the crate comes from crates.io, whose checksum the
 manifest records.
 
-The crate is published through Trusted Publishing and is attested:
+### Build provenance
 
-- **GitHub artifact attestations**: the `.crate` tarball and a CycloneDX SBOM
-  carry build-provenance and SBOM attestations signed by GitHub Actions:
+Each release also attaches `provenance-<version>.intoto.jsonl` beside the
+cosign manifest: the combined GitHub artifact attestations of the
+prebuilt archives and of the published `kaleidl-<version>.crate`, kept
+as the exact JSON-lines output of `gh attestation download` (in-toto
+SLSA build-provenance and CycloneDX SBOM bundles). The crate is
+published through Trusted Publishing and is attested before upload; the
+archives are attested by the release build. Verify a downloaded asset
+against this repository:
 
-  ```sh
-  gh attestation verify kaleidl-<version>.crate --repo kaleidl/kaleidl-rs
-  gh attestation verify kaleidl-<version>.crate --repo kaleidl/kaleidl-rs \
-    --predicate-type https://cyclonedx.org/bom
-  ```
+```sh
+gh attestation verify kaleidl-<version>-<target>.tar.gz --repo kaleidl/kaleidl-rs
+gh attestation verify kaleidl-<version>.crate --repo kaleidl/kaleidl-rs
+gh attestation verify kaleidl-<version>.crate --repo kaleidl/kaleidl-rs \
+  --predicate-type https://cyclonedx.org/bom
+```
+
+To verify offline against the provenance asset, pass it with `--bundle`:
+
+```sh
+gh attestation verify kaleidl-<version>-<target>.tar.gz \
+  --repo kaleidl/kaleidl-rs --bundle provenance-<version>.intoto.jsonl
+```
+
+Releases older than the archive attestation step carry only the crate's
+attestations in `provenance-<version>.intoto.jsonl`; assets without an
+attestation are skipped there.
 
 ## Links
 
